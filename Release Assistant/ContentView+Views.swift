@@ -44,6 +44,10 @@ extension ContentView {
                 Toggle("Use GitHub-hosted notarized workflow", isOn: $useGitHubHostedNotarized)
                     .disabled(!triggerNotarized)
                 Toggle("Dry-run only (no commit/tag/push)", isOn: $dryRunOnly)
+
+                actionButton(title: "Help", systemImage: "questionmark.circle", style: .secondary) {
+                    openHelpDocumentation()
+                }
             }
             .frame(maxWidth: 420, alignment: .leading)
         }
@@ -352,21 +356,22 @@ extension ContentView {
     }
 
     var mainGrid: some View {
-        VStack(alignment: .leading, spacing: rowSpacing) {
+        let columns = adaptiveColumnWidths
+        return VStack(alignment: .leading, spacing: rowSpacing) {
             HStack(alignment: .top, spacing: rowSpacing) {
-                projectCard.frame(width: UI.columnLeftWidth, alignment: .topLeading)
-                releaseContextCard.frame(width: UI.columnMiddleWidth, alignment: .topLeading)
-                actionsCard.frame(width: UI.columnRightWidth, alignment: .topLeading)
+                projectCard.frame(width: columns.left, alignment: .topLeading)
+                releaseContextCard.frame(width: columns.middle, alignment: .topLeading)
+                actionsCard.frame(width: columns.right, alignment: .topLeading)
             }
             HStack(alignment: .top, spacing: rowSpacing) {
-                releaseMetadataCard.frame(width: UI.columnLeftWidth, alignment: .topLeading)
-                aiAssistantCard.frame(width: UI.columnMiddleWidth, alignment: .topLeading)
-                outputCard.frame(width: UI.columnRightWidth, alignment: .topLeading)
+                releaseMetadataCard.frame(width: columns.left, alignment: .topLeading)
+                aiAssistantCard.frame(width: columns.middle, alignment: .topLeading)
+                outputCard.frame(width: columns.right, alignment: .topLeading)
             }
             HStack(alignment: .top, spacing: rowSpacing) {
-                notesCard.frame(width: UI.columnLeftWidth, alignment: .topLeading)
-                Color.clear.frame(width: UI.columnMiddleWidth, height: UI.notesRowCardMinHeight)
-                Color.clear.frame(width: UI.columnRightWidth, height: UI.notesRowCardMinHeight)
+                notesCard.frame(width: columns.left, alignment: .topLeading)
+                Color.clear.frame(width: columns.middle, height: UI.notesRowCardMinHeight)
+                Color.clear.frame(width: columns.right, height: UI.notesRowCardMinHeight)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -8,7 +8,7 @@ struct ReleaseAssistantApp: App {
             ContentView()
                 .background(TransparentWindowConfigurator())
         }
-        .defaultSize(width: 1220, height: 980)
+        .defaultSize(width: 1500, height: 980)
         .windowResizability(.automatic)
         .windowStyle(.hiddenTitleBar)
     }
@@ -36,10 +36,27 @@ private struct TransparentWindowConfigurator: NSViewRepresentable {
                 window.isOpaque = false
                 window.backgroundColor = .clear
                 window.isMovableByWindowBackground = true
-                window.minSize = NSSize(width: 1020, height: 860)
+                let minimumSize = NSSize(width: 1360, height: 860)
+                window.minSize = minimumSize
                 let autosaveName = NSWindow.FrameAutosaveName("ReleaseAssistantMainWindow")
                 window.setFrameAutosaveName(autosaveName)
                 _ = window.setFrameUsingName(autosaveName)
+                let currentFrame = window.frame
+                if currentFrame.size.width < minimumSize.width || currentFrame.size.height < minimumSize.height {
+                    let safeFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? currentFrame
+                    let clampedWidth = min(max(minimumSize.width, currentFrame.size.width), safeFrame.width)
+                    let clampedHeight = min(max(minimumSize.height, currentFrame.size.height), safeFrame.height)
+                    let clampedOriginX = min(max(currentFrame.origin.x, safeFrame.minX), safeFrame.maxX - clampedWidth)
+                    let clampedOriginY = min(max(currentFrame.origin.y, safeFrame.minY), safeFrame.maxY - clampedHeight)
+                    let correctedFrame = NSRect(
+                        x: clampedOriginX,
+                        y: clampedOriginY,
+                        width: clampedWidth,
+                        height: clampedHeight
+                    )
+                    window.setFrame(correctedFrame, display: true)
+                    window.saveFrame(usingName: autosaveName)
+                }
             }
         }
         return view

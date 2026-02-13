@@ -121,6 +121,25 @@ struct ContentView: View {
     var outputHeightValue: CGFloat { isCompactLayout ? 154 : UI.outputHeight }
     var releaseContextScrollableHeightValue: CGFloat { isCompactLayout ? 58 : UI.releaseContextScrollableHeight }
     var topRowCardHeightValue: CGFloat { isReleaseContextExpanded ? (isCompactLayout ? 760 : 840) : UI.topRowCardMinHeight }
+    var layoutMinimumWidth: CGFloat {
+        let spacingTotal = rowSpacing * 2
+        let contentPaddingTotal = contentPadding * 2
+        return contentPaddingTotal + spacingTotal + (UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth)
+    }
+    var availableGridWidth: CGFloat {
+        max(currentWindowWidth - (contentPadding * 2), layoutMinimumWidth - (contentPadding * 2))
+    }
+    var adaptiveColumnWidths: (left: CGFloat, middle: CGFloat, right: CGFloat) {
+        let spacingTotal = rowSpacing * 2
+        let total = max(availableGridWidth - spacingTotal, UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth)
+        let baseTotal = UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth
+        let scale = total / baseTotal
+        return (
+            left: max(360, UI.columnLeftWidth * scale),
+            middle: max(360, UI.columnMiddleWidth * scale),
+            right: max(420, UI.columnRightWidth * scale)
+        )
+    }
     var cardStyle: CardLayoutStyle {
         CardLayoutStyle(
             verticalPadding: isCompactLayout ? UI.space12 : UI.space14,
@@ -145,7 +164,7 @@ struct ContentView: View {
                 }
                 .padding(contentPadding)
                 .frame(
-                    minWidth: UI.contentMinWidth,
+                    minWidth: layoutMinimumWidth,
                     idealWidth: UI.contentIdealWidth,
                     maxWidth: .infinity,
                     minHeight: UI.contentMinHeight,

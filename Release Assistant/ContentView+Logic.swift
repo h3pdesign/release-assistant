@@ -1,10 +1,25 @@
 import SwiftUI
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
 
 extension ContentView {
+    func openHelpDocumentation() {
+        let path = "/Users/h3p/Coding/XCode Projects/Release Assistant/README.md"
+        guard FileManager.default.fileExists(atPath: path) else {
+            alertMessage = "Help file not found at: \(path)"
+            showAlert = true
+            return
+        }
+#if os(macOS)
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+#endif
+    }
+
     struct ProjectDefaults {
         var version: String?
         var releaseTag: String?
