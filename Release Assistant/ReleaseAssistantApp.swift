@@ -1,0 +1,49 @@
+import SwiftUI
+import AppKit
+
+@main
+struct ReleaseAssistantApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .background(TransparentWindowConfigurator())
+        }
+        .defaultSize(width: 1220, height: 980)
+        .windowResizability(.automatic)
+        .windowStyle(.hiddenTitleBar)
+    }
+}
+private struct TransparentWindowConfigurator: NSViewRepresentable {
+    final class Coordinator {
+        var configuredWindowNumber: Int?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                guard context.coordinator.configuredWindowNumber != window.windowNumber else { return }
+                context.coordinator.configuredWindowNumber = window.windowNumber
+
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.titlebarSeparatorStyle = .none
+                window.styleMask.insert(.fullSizeContentView)
+                window.isOpaque = false
+                window.backgroundColor = .clear
+                window.isMovableByWindowBackground = true
+                window.minSize = NSSize(width: 1020, height: 860)
+                let autosaveName = NSWindow.FrameAutosaveName("ReleaseAssistantMainWindow")
+                window.setFrameAutosaveName(autosaveName)
+                _ = window.setFrameUsingName(autosaveName)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) { }
+}
