@@ -6,26 +6,16 @@ import AppKit
 extension ContentView {
     var header: some View {
         HStack(spacing: isCompactLayout ? UI.space12 : UI.space16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: scheme == .dark
-                                ? [Color.green.opacity(0.9), Color.teal.opacity(0.8)]
-                                : [Color(red: 0.32, green: 0.78, blue: 0.46), Color(red: 0.18, green: 0.70, blue: 0.68)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "cube.fill")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 52, height: 52)
+            appBrandIcon
 
             VStack(alignment: .leading, spacing: UI.space8) {
-                Text("Release Assistant")
-                    .font(Typography.headerTitle)
+                HStack(spacing: UI.space10) {
+                    Text("Release Assistant")
+                        .font(Typography.headerTitle)
+                    actionButton(title: "Help", systemImage: "questionmark.circle", style: .secondary) {
+                        openHelpDocumentation()
+                    }
+                }
                 Text("Ship Your Project with Confidence")
                     .font(Typography.headerSubtitle)
                     .foregroundStyle(.secondary)
@@ -45,9 +35,6 @@ extension ContentView {
                     .disabled(!triggerNotarized)
                 Toggle("Dry-run only (no commit/tag/push)", isOn: $dryRunOnly)
 
-                actionButton(title: "Help", systemImage: "questionmark.circle", style: .secondary) {
-                    openHelpDocumentation()
-                }
             }
             .frame(maxWidth: 420, alignment: .leading)
         }
@@ -55,158 +42,182 @@ extension ContentView {
     }
 
     var projectCard: some View {
-        sectionCard(title: "Project", minHeight: topRowCardHeightValue) {
+        sectionCard(
+            title: "Project",
+            minHeight: 180,
+            maxHeight: 560
+        ) {
             projectPickerRow
             fieldRow(title: "Repo Path", text: $repoPath)
         }
     }
 
     var releaseMetadataCard: some View {
-        sectionCard(title: "Release Metadata", minHeight: UI.middleRowCardMinHeight) {
-            fieldRow(title: "Version", text: $version)
-            fieldRow(title: "Release Tag", text: $releaseTag)
-            fieldRow(title: "Release Date", text: $releaseDate, placeholder: "YYYY-MM-DD (optional)")
-            fieldRow(title: "SHA256", text: $sha256)
-            fieldRow(title: "Zip Path", text: $zipPath)
+        sectionCard(
+            title: "Release Metadata",
+            minHeight: 220,
+            maxHeight: 560
+        ) {
+            infoRow(title: "Version", value: version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Not detected" : version)
+            infoRow(title: "Release Tag", value: releaseTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Not detected" : normalizedReleaseTag())
+            infoRow(title: "Release Date", value: releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Not detected" : releaseDate)
+            infoRow(title: "SHA256", value: sha256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Not detected" : sha256)
+            infoRow(title: "Zip Path", value: zipPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Not detected" : zipPath)
         }
     }
 
     var notesCard: some View {
-        sectionCard(title: "Notes", minHeight: UI.notesRowCardMinHeight) {
-            DisclosureGroup(isExpanded: $isNotesExpanded) {
-                TextEditor(text: $notes)
-                    .font(Typography.monoLarge)
-                    .frame(minHeight: 210, maxHeight: 360)
-                    .padding(UI.space10)
-                    .background(inputChrome(cornerRadius: UI.cardRadius))
-                    .scrollContentBackground(.hidden)
-                    .padding(.top, UI.space8)
-            } label: {
-                disclosureLabel("Show Notes")
-            }
-            .font(Typography.fieldLabel)
+        sectionCard(
+            title: "Notes",
+            minHeight: 220,
+            maxHeight: 520
+        ) {
+            TextEditor(text: $notes)
+                .font(Typography.monoLarge)
+                .frame(minHeight: notesMinHeightValue, maxHeight: .infinity)
+                .padding(UI.space10)
+                .background(inputChrome(cornerRadius: UI.cardRadius))
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.hidden)
         }
     }
 
     var releaseContextCard: some View {
-        sectionCard(title: "Release Context", minHeight: topRowCardHeightValue) {
-            DisclosureGroup(isExpanded: $isReleaseContextExpanded) {
-                HStack(spacing: UI.space12) {
-                    Text("Context")
-                        .font(Typography.fieldLabel)
-                        .foregroundStyle(.secondary)
-                        .frame(width: UI.labelWidth, alignment: .leading)
-                    Picker("Context Source", selection: $selectedContextSource) {
-                        ForEach(ProjectContextSource.allCases) { source in
-                            Text(source.rawValue).tag(source)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .padding(.vertical, UI.space9)
-                    .padding(.horizontal, UI.space12)
-                    .background(inputChrome(cornerRadius: UI.fieldRadius))
-                }
-
-                VStack(alignment: .leading, spacing: UI.space8) {
-                    workspaceStatusRow(name: "Xcode", recognized: hasXcodeWorkspace, isUsed: activeWorkspaceSource == "Xcode")
-                    workspaceStatusRow(name: "VS Code", recognized: hasVSCodeWorkspace, isUsed: activeWorkspaceSource == "VS Code")
-                    workspaceStatusRow(name: "GitHub", recognized: hasGitHubWorkspace, isUsed: activeWorkspaceSource == "GitHub")
-                }
-                .padding(UI.space10)
-                .background(inputChrome(cornerRadius: UI.fieldRadius))
-
-                infoRow(title: "Normalized Tag", value: normalizedReleaseTag())
-                infoRow(title: "GitHub", value: detectedGitHubRepo.isEmpty ? "Not detected" : detectedGitHubRepo)
-                infoRow(title: "Host", value: detectedGitHubHost.isEmpty ? "Not detected" : detectedGitHubHost)
-                infoRow(title: "Visibility", value: detectedRepoVisibility.isEmpty ? "Unknown" : detectedRepoVisibility.capitalized)
-                infoRow(title: "Publisher", value: triggerNotarized ? (useGitHubHostedNotarized ? "GitHub-hosted notarized" : "Default notarized flow") : "Notarization disabled")
-                infoRow(title: "Mode", value: dryRunOnly ? "Dry-run (validation only)" : "Full release")
-
-                Divider()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: UI.space8) {
-                        let workflowReadiness = workflowReadinessSummary()
-                        recommendationRow(
-                            title: "Tag format",
-                            detail: "Use semantic tags like v0.4.12",
-                            isGood: normalizedReleaseTag().range(of: #"^v\d+\.\d+\.\d+([-.][A-Za-z0-9.]+)?$"#, options: .regularExpression) != nil
-                        )
-                        recommendationRow(
-                            title: "Version matches tag",
-                            detail: "Version should equal tag without leading v",
-                            isGood: version.trimmingCharacters(in: .whitespacesAndNewlines) == String(normalizedReleaseTag().dropFirst())
-                        )
-                        recommendationRow(
-                            title: "Hosted notarized",
-                            detail: "Recommended when self-hosted runner is not configured",
-                            isGood: triggerNotarized && useGitHubHostedNotarized
-                        )
-                        recommendationRow(
-                            title: "Release mode",
-                            detail: "Disable dry-run for final publishing",
-                            isGood: !dryRunOnly
-                        )
-                        recommendationRow(
-                            title: "Environment mode",
-                            detail: isGitHubEnterpriseEnvironment()
-                                ? "Enterprise host detected: use self-hosted publisher."
-                                : "GitHub.com detected: hosted publisher is recommended.",
-                            isGood: isGitHubEnterpriseEnvironment() ? !useGitHubHostedNotarized : useGitHubHostedNotarized
-                        )
-                        recommendationRow(
-                            title: "Workflow readiness",
-                            detail: workflowReadiness.detail,
-                            isGood: workflowReadiness.isReady
-                        )
-                        recommendationRow(
-                            title: "Input safety",
-                            detail: "Repo/tag/date must avoid unsafe shell characters.",
-                            isGood: isSafeShellValue(repoPath.trimmingCharacters(in: .whitespacesAndNewlines))
-                                && isSafeShellValue(normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines))
-                                && (releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil)
-                        )
-                        recommendationRow(
-                            title: "Self-hosted policy",
-                            detail: !triggerNotarized || useGitHubHostedNotarized
-                                ? "Hosted/notarization-disabled mode selected."
-                                : (detectedRepoVisibility.lowercased() == "public"
-                                    ? "Public repo detected: avoid self-hosted runner publishing."
-                                    : "Private/internal repo: self-hosted can be used with hardened runner labels."),
-                            isGood: !triggerNotarized
-                                || useGitHubHostedNotarized
-                                || detectedRepoVisibility.lowercased() == "private"
-                                || detectedRepoVisibility.lowercased() == "internal"
-                        )
-                    }
-                }
-                .frame(height: releaseContextScrollableHeightValue)
-
-                Button("Apply Recommended") {
-                    triggerNotarized = true
-                    useGitHubHostedNotarized = true
-                    dryRunOnly = false
-                }
-                .buttonStyle(.borderedProminent)
-                .font(Typography.button)
-
-                actionButton(title: "Install Workflow Templates", systemImage: "square.and.arrow.down.on.square", style: .secondary) {
-                    installWorkflowTemplates()
-                }
-
-                Text(workflowGuidelineText())
-                    .font(.system(size: 11, weight: .regular, design: .rounded))
+        sectionCard(
+            title: "Release Context",
+            minHeight: 520,
+            maxHeight: 1100
+        ) {
+            HStack(spacing: UI.space12) {
+                Text("Context")
+                    .font(Typography.fieldLabel)
                     .foregroundStyle(.secondary)
-            } label: {
-                disclosureLabel("Show Release Context")
+                    .frame(width: UI.labelWidth, alignment: .leading)
+                Picker("Context Source", selection: $selectedContextSource) {
+                    ForEach(ProjectContextSource.allCases) { source in
+                        Text(source.rawValue).tag(source)
+                    }
+                }
+                .pickerStyle(.menu)
+                .padding(.vertical, UI.space9)
+                .padding(.horizontal, UI.space12)
+                .background(inputChrome(cornerRadius: UI.fieldRadius))
+            }
+
+            VStack(alignment: .leading, spacing: UI.space8) {
+                workspaceStatusRow(name: "Xcode", recognized: hasXcodeWorkspace, isUsed: activeWorkspaceSource == "Xcode")
+                workspaceStatusRow(name: "VS Code", recognized: hasVSCodeWorkspace, isUsed: activeWorkspaceSource == "VS Code")
+                workspaceStatusRow(name: "GitHub", recognized: hasGitHubWorkspace, isUsed: activeWorkspaceSource == "GitHub")
+            }
+            .padding(UI.space10)
+            .background(inputChrome(cornerRadius: UI.fieldRadius))
+
+            DisclosureGroup("Context Diagnostics") {
+                ScrollView {
+                    Text(contextDiagnosticsText())
+                        .font(Typography.mono)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(UI.space10)
+                }
+                .scrollIndicators(.hidden)
+                .frame(minHeight: 64, maxHeight: 110)
+                .background(inputChrome(cornerRadius: UI.fieldRadius))
             }
             .font(Typography.fieldLabel)
+
+            infoRow(title: "Normalized Tag", value: normalizedReleaseTag())
+            infoRow(title: "GitHub", value: detectedGitHubRepo.isEmpty ? "Not detected" : detectedGitHubRepo)
+            infoRow(title: "Host", value: detectedGitHubHost.isEmpty ? "Not detected" : detectedGitHubHost)
+            infoRow(title: "Visibility", value: detectedRepoVisibility.isEmpty ? "Unknown" : detectedRepoVisibility.capitalized)
+            infoRow(title: "Publisher", value: triggerNotarized ? (useGitHubHostedNotarized ? "GitHub-hosted notarized" : "Default notarized flow") : "Notarization disabled")
+            infoRow(title: "Mode", value: dryRunOnly ? "Dry-run (validation only)" : "Full release")
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: UI.space8) {
+                    let workflowReadiness = workflowReadinessSummary()
+                    recommendationRow(
+                        title: "Tag format",
+                        detail: "Use semantic tags like v0.4.12",
+                        isGood: normalizedReleaseTag().range(of: #"^v\d+\.\d+\.\d+([-.][A-Za-z0-9.]+)?$"#, options: .regularExpression) != nil
+                    )
+                    recommendationRow(
+                        title: "Version matches tag",
+                        detail: "Version should equal tag without leading v",
+                        isGood: version.trimmingCharacters(in: .whitespacesAndNewlines) == String(normalizedReleaseTag().dropFirst())
+                    )
+                    recommendationRow(
+                        title: "Hosted notarized",
+                        detail: "Recommended when self-hosted runner is not configured",
+                        isGood: triggerNotarized && useGitHubHostedNotarized
+                    )
+                    recommendationRow(
+                        title: "Release mode",
+                        detail: "Disable dry-run for final publishing",
+                        isGood: !dryRunOnly
+                    )
+                    recommendationRow(
+                        title: "Environment mode",
+                        detail: isGitHubEnterpriseEnvironment()
+                            ? "Enterprise host detected: use self-hosted publisher."
+                            : "GitHub.com detected: hosted publisher is recommended.",
+                        isGood: isGitHubEnterpriseEnvironment() ? !useGitHubHostedNotarized : useGitHubHostedNotarized
+                    )
+                    recommendationRow(
+                        title: "Workflow readiness",
+                        detail: workflowReadiness.detail,
+                        isGood: workflowReadiness.isReady
+                    )
+                    recommendationRow(
+                        title: "Input safety",
+                        detail: "Repo/tag/date must avoid unsafe shell characters.",
+                        isGood: isSafeShellValue(repoPath.trimmingCharacters(in: .whitespacesAndNewlines))
+                            && isSafeShellValue(normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines))
+                            && (releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil)
+                    )
+                    recommendationRow(
+                        title: "Self-hosted policy",
+                        detail: !triggerNotarized || useGitHubHostedNotarized
+                            ? "Hosted/notarization-disabled mode selected."
+                            : (detectedRepoVisibility.lowercased() == "public"
+                                ? "Public repo detected: avoid self-hosted runner publishing."
+                                : "Private/internal repo: self-hosted can be used with hardened runner labels."),
+                        isGood: !triggerNotarized
+                            || useGitHubHostedNotarized
+                            || detectedRepoVisibility.lowercased() == "private"
+                            || detectedRepoVisibility.lowercased() == "internal"
+                    )
+                }
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: releaseContextScrollableHeightValue)
+
+            Button("Apply Recommended") {
+                triggerNotarized = true
+                useGitHubHostedNotarized = true
+                dryRunOnly = false
+            }
+            .buttonStyle(.borderedProminent)
+            .font(Typography.button)
+
+            actionButton(title: "Install Workflow Templates", systemImage: "square.and.arrow.down.on.square", style: .secondary) {
+                installWorkflowTemplates()
+            }
+
+            Text(workflowGuidelineText())
+                .font(.system(size: 11, weight: .regular, design: .rounded))
+                .foregroundStyle(.secondary)
         }
     }
 
     var aiAssistantCard: some View {
-        sectionCard(title: "AI Workflow Assistant", minHeight: UI.middleRowCardMinHeight) {
+        sectionCard(
+            title: "AI Workflow Assistant",
+            minHeight: 240,
+            maxHeight: 620
+        ) {
             Toggle("Monitor workflow output", isOn: $aiMonitorEnabled)
             HStack(spacing: UI.space10) {
                 if isAIAnalyzing {
@@ -225,6 +236,7 @@ extension ContentView {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(.hidden)
             .frame(minHeight: 88, maxHeight: 128, alignment: .topLeading)
             .padding(UI.space10)
             .background(inputChrome(cornerRadius: UI.fieldRadius))
@@ -245,43 +257,77 @@ extension ContentView {
     }
 
     var actionsCard: some View {
-        sectionCard(title: "Actions", minHeight: topRowCardHeightValue) {
-            VStack(alignment: .leading, spacing: UI.space12) {
-                actionButton(title: "Run Automated Release", systemImage: "wand.and.stars", style: .primary) {
-                    runReleasePipeline(dryRunOverride: nil)
-                }
-                actionButton(title: "Run Pipeline Dry-Run", systemImage: "checkmark.shield", style: .secondary) {
-                    runReleasePipeline(dryRunOverride: true)
-                }
-                actionButton(title: "Preflight Only", systemImage: "checkmark.seal", style: .secondary) {
-                    let tag = normalizedReleaseTag()
-                    runCommand("cd \"\(repoPath)\" && ./scripts/ci/release_preflight.sh \"\(tag)\"")
-                }
-
-                DisclosureGroup(isExpanded: $showAdvancedActions) {
-                    VStack(alignment: .leading, spacing: UI.space10) {
-                        actionButton(title: "Update Cask", systemImage: "shippingbox.fill", style: .secondary) {
-                            guard !sha256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                                alertMessage = "SHA256 is required to update the cask."
-                                showAlert = true
-                                return
-                            }
-                            let versionValue = version.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let cmd = "cd \"\(repoPath)\" && perl -0pi -e 's/version \"[^\"]+\"/version \"\(versionValue)\"/g; s/sha256 \"[^\"]+\"/sha256 \"\(sha256)\"/g' homebrew-tap/Casks/neon-vision-editor.rb"
-                            runCommand(cmd)
-                        }
-
-                        actionButton(title: "Create Release (manual)", systemImage: "arrow.up.circle.fill", style: .secondary) {
-                            let tag = normalizedReleaseTag()
-                            let cmd = "cd \"\(repoPath)\" && gh release create \"\(tag)\" --title \"Neon Vision Editor \(tag)\" --notes \"\(notes.escapedForShell())\" \"\(zipPath)\""
-                            runCommand(cmd)
+        sectionCard(
+            title: "Actions",
+            minHeight: 180,
+            maxHeight: 560
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: UI.space12) {
+                    VStack(alignment: .leading, spacing: UI.space8) {
+                        ForEach(preflightChecklist.items) { item in
+                            preflightRow(item)
                         }
                     }
-                    .padding(.top, UI.space8)
-                } label: {
-                    disclosureLabel("Advanced Manual Actions")
+                    .padding(UI.space10)
+                    .background(inputChrome(cornerRadius: UI.fieldRadius))
+
+                    actionButton(title: "Run Automated Release", systemImage: "wand.and.stars", style: .primary) {
+                        runReleasePipeline(dryRunOverride: nil)
+                    }
+                    .disabled(!preflightChecklist.isReady || isRunning)
+                    actionButton(title: "Run Pipeline Dry-Run", systemImage: "checkmark.shield", style: .secondary) {
+                        runReleasePipeline(dryRunOverride: true)
+                    }
+                    actionButton(title: "Preflight Only", systemImage: "checkmark.seal", style: .secondary) {
+                        let tag = normalizedReleaseTag()
+                        runProcessCommand(
+                            executable: "/usr/bin/env",
+                            arguments: ["bash", "./scripts/ci/release_preflight.sh", tag],
+                            workingDirectory: repoPath
+                        )
+                    }
+
+                    DisclosureGroup(isExpanded: $showAdvancedActions) {
+                        VStack(alignment: .leading, spacing: UI.space10) {
+                            actionButton(title: "Update Cask", systemImage: "shippingbox.fill", style: .secondary) {
+                                guard !sha256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                    alertMessage = "SHA256 is required to update the cask."
+                                    showAlert = true
+                                    return
+                                }
+                                let versionValue = version.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let escapedVersion = escapeForPerlDoubleQuotedReplacement(versionValue)
+                                let escapedSha = escapeForPerlDoubleQuotedReplacement(sha256.trimmingCharacters(in: .whitespacesAndNewlines))
+                                let script = "s/version \\\"[^\\\"]+\\\"/version \\\"\(escapedVersion)\\\"/g; s/sha256 \\\"[^\\\"]+\\\"/sha256 \\\"\(escapedSha)\\\"/g"
+                                runProcessCommand(
+                                    executable: "/usr/bin/perl",
+                                    arguments: ["-0pi", "-e", script, "homebrew-tap/Casks/neon-vision-editor.rb"],
+                                    workingDirectory: repoPath
+                                )
+                            }
+
+                            actionButton(title: "Create Release (manual)", systemImage: "arrow.up.circle.fill", style: .secondary) {
+                                let tag = normalizedReleaseTag()
+                                runProcessCommand(
+                                    executable: "/usr/bin/env",
+                                    arguments: [
+                                        "gh", "release", "create", tag,
+                                        "--title", "Neon Vision Editor \(tag)",
+                                        "--notes", notes,
+                                        zipPath
+                                    ],
+                                    workingDirectory: repoPath
+                                )
+                            }
+                        }
+                        .padding(.top, UI.space8)
+                    } label: {
+                        disclosureLabel("Advanced Manual Actions")
+                    }
                 }
             }
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -301,78 +347,144 @@ extension ContentView {
     }
 
     var outputCard: some View {
-        sectionCard(title: "Output", minHeight: UI.middleRowCardMinHeight) {
-            DisclosureGroup(isExpanded: $isOutputExpanded) {
-                VStack(alignment: .leading, spacing: UI.space8) {
-                    ProgressView(value: workflowProgress, total: 1.0)
-                        .progressViewStyle(.linear)
-                    Text(workflowStage)
+        VStack(alignment: .leading, spacing: isCompactLayout ? UI.space10 : UI.space12) {
+            HStack(spacing: UI.space8) {
+                Text("Output")
+                    .font(Typography.sectionTitle)
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                Spacer(minLength: 0)
+                actionButton(title: "Clear", systemImage: "trash", style: .secondary) {
+                    output = ""
+                    outputScrollID += 1
+                }
+                actionButton(title: "Copy", systemImage: "doc.on.doc", style: .secondary) {
+#if os(macOS)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(output, forType: .string)
+#endif
+                }
+            }
+            .frame(height: UI.cardHeaderHeight, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: UI.space8) {
+                ProgressView(value: workflowProgress, total: 1.0)
+                    .progressViewStyle(.linear)
+                Text(workflowStage)
+                    .font(Typography.status)
+                    .foregroundStyle(.secondary)
+            }
+
+            if isRunning {
+                HStack(spacing: UI.space8) {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                    Text("Running...")
                         .font(Typography.status)
                         .foregroundStyle(.secondary)
+                Spacer()
                 }
+            }
 
-                HStack {
-                    if isRunning {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                        Text("Running...")
-                            .font(Typography.status)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    actionButton(title: "Clear", systemImage: "trash", style: .secondary) {
-                        output = ""
-                        outputScrollID += 1
-                    }
-                    actionButton(title: "Copy", systemImage: "doc.on.doc", style: .secondary) {
-#if os(macOS)
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(output, forType: .string)
-#endif
-                    }
-                }
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        Text(output.isEmpty ? "Ready." : output)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Ready: waiting for output")
+                        }
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.accentColor.opacity(scheme == .dark ? 0.16 : 0.10))
+                        )
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, UI.space8)
+                        .padding(.vertical, 4)
+                        .id("console-text")
+                    } else {
+                        Text(output)
                             .font(Typography.mono)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(UI.space12)
                             .id("console-text")
                     }
-                    .onChange(of: outputScrollID) { _, _ in
-                        withAnimation {
-                            proxy.scrollTo("console-text", anchor: .bottom)
-                        }
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: outputScrollID) { _, _ in
+                    withAnimation {
+                        proxy.scrollTo("console-text", anchor: .bottom)
                     }
                 }
-                .frame(height: outputHeightValue)
-                .background(inputChrome(cornerRadius: UI.cardRadius))
-            } label: {
-                disclosureLabel("Show Output")
             }
-            .font(Typography.fieldLabel)
+            .frame(height: outputHeightValue)
+            .background(inputChrome(cornerRadius: UI.cardRadius))
         }
+        .padding(.vertical, cardStyle.verticalPadding)
+        .padding(.horizontal, cardStyle.horizontalPadding)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: 240,
+            maxHeight: 620,
+            alignment: .topLeading
+        )
+        .background(cardChrome(cornerRadius: cardStyle.cornerRadius))
+    }
+
+    var appBrandIcon: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(scheme == .dark ? 0.08 : 0.42))
+            Image(nsImage: preferredBrandIcon())
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .padding(5)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(scheme == .dark ? 0.18 : 0.24), lineWidth: 1)
+        )
+        .frame(width: 52, height: 52)
+    }
+
+    func preferredBrandIcon() -> NSImage {
+        if let primaryNamedIcon = NSImage(named: "App.Icon") {
+            return primaryNamedIcon
+        }
+        if let appIconSetIcon = NSImage(named: "AppIcon") {
+            return appIconSetIcon
+        }
+        return NSApp.applicationIconImage
     }
 
     var mainGrid: some View {
         let columns = adaptiveColumnWidths
-        return VStack(alignment: .leading, spacing: rowSpacing) {
-            HStack(alignment: .top, spacing: rowSpacing) {
-                projectCard.frame(width: columns.left, alignment: .topLeading)
-                releaseContextCard.frame(width: columns.middle, alignment: .topLeading)
-                actionsCard.frame(width: columns.right, alignment: .topLeading)
+        return HStack(alignment: .top, spacing: rowSpacing) {
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                projectCard
+                aiAssistantCard
+                releaseMetadataCard
             }
-            HStack(alignment: .top, spacing: rowSpacing) {
-                releaseMetadataCard.frame(width: columns.left, alignment: .topLeading)
-                aiAssistantCard.frame(width: columns.middle, alignment: .topLeading)
-                outputCard.frame(width: columns.right, alignment: .topLeading)
+            .frame(width: columns.left, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                releaseContextCard
             }
-            HStack(alignment: .top, spacing: rowSpacing) {
-                notesCard.frame(width: columns.left, alignment: .topLeading)
-                Color.clear.frame(width: columns.middle, height: UI.notesRowCardMinHeight)
-                Color.clear.frame(width: columns.right, height: UI.notesRowCardMinHeight)
+            .frame(width: columns.middle, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                actionsCard
+                outputCard
+                notesCard
             }
+            .frame(width: columns.right, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -408,8 +520,15 @@ extension ContentView {
             .padding(.vertical, UI.space9)
             .padding(.horizontal, UI.space12)
             .background(inputChrome(cornerRadius: UI.fieldRadius))
-            Button(action: refreshProjectOptions) {
+            Button(action: refreshProjectOptionsInteractive) {
                 Image(systemName: "arrow.clockwise")
+                    .font(Typography.button)
+                    .padding(UI.space8)
+            }
+            .buttonStyle(.plain)
+            .disabled(isRunning)
+            Button(action: chooseRepoPath) {
+                Image(systemName: "folder")
                     .font(Typography.button)
                     .padding(UI.space8)
             }
@@ -457,6 +576,23 @@ extension ContentView {
                 Text(title)
                     .font(Typography.fieldLabel)
                 Text(detail)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+    }
+
+    func preflightRow(_ item: PreflightChecklist.Item) -> some View {
+        HStack(alignment: .top, spacing: UI.space10) {
+            Image(systemName: item.isGood ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                .foregroundStyle(item.isGood ? Color.green : Color.orange)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 16, height: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(Typography.fieldLabel)
+                Text(item.detail)
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(.secondary)
             }
@@ -513,8 +649,13 @@ extension ContentView {
         .disabled(isRunning)
     }
 
-    func sectionCard<Content: View>(title: String, minHeight: CGFloat? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: isCompactLayout ? UI.space10 : UI.space12) {
+    func sectionCard<Content: View>(
+        title: String,
+        minHeight: CGFloat = 160,
+        maxHeight: CGFloat = 980,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        return VStack(alignment: .leading, spacing: isCompactLayout ? UI.space10 : UI.space12) {
             HStack {
                 Text(title)
                     .font(Typography.sectionTitle)
@@ -528,7 +669,12 @@ extension ContentView {
         }
         .padding(.vertical, cardStyle.verticalPadding)
         .padding(.horizontal, cardStyle.horizontalPadding)
-        .frame(maxWidth: .infinity, minHeight: minHeight ?? 0, alignment: .topLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            alignment: .topLeading
+        )
         .background(cardChrome(cornerRadius: cardStyle.cornerRadius))
     }
 

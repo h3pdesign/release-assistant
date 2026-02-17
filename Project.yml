@@ -5,8 +5,8 @@ options:
     macOS: "15.0"
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "12"
     DEVELOPMENT_TEAM: "CS727NF72U"
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.9"
@@ -24,5 +24,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: h3p.ReleaseAssistant
         PRODUCT_NAME: "Release Assistant"
         INFOPLIST_FILE: Resources/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: "Release Assistant"
+        INFOPLIST_KEY_CFBundleExecutable: $(EXECUTABLE_NAME)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Resources/ReleaseAssistant.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: App.Icon

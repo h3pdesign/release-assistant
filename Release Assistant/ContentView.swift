@@ -22,12 +22,26 @@ struct ContentView: View {
         let path: String
     }
 
+    struct PreflightChecklist {
+        struct Item: Identifiable {
+            let id: String
+            let title: String
+            let detail: String
+            let isGood: Bool
+        }
+
+        var items: [Item] = []
+        var isReady: Bool {
+            !items.isEmpty && items.allSatisfy { $0.isGood }
+        }
+    }
+
     @State var version: String = "0.4.10"
     @State var releaseTag: String = "v0.4.10"
     @State var releaseDate: String = ""
     @State var sha256: String = ""
     @State var notes: String = ""
-    @State var repoPath: String = "/Users/h3p/Coding/XCode Projects/Neon-Vision-Editor"
+    @AppStorage("lastRepoPath") var repoPath: String = ""
     @State var zipPath: String = "Neon.Vision.Editor.app.zip"
     @State var useGitHubHostedNotarized: Bool = false
     @State var triggerNotarized: Bool = true
@@ -42,9 +56,6 @@ struct ContentView: View {
     @State var projectOptions: [ProjectOption] = []
     @State var selectedProjectPath: String = ""
     @State var showAdvancedActions: Bool = false
-    @State var isNotesExpanded: Bool = false
-    @State var isOutputExpanded: Bool = false
-    @State var isReleaseContextExpanded: Bool = false
     @State var outputScrollID: Int = 0
     @State var workflowProgress: Double = 0.0
     @State var workflowStage: String = "Idle"
@@ -59,6 +70,10 @@ struct ContentView: View {
     @State var hasXcodeWorkspace: Bool = false
     @State var hasVSCodeWorkspace: Bool = false
     @State var hasGitHubWorkspace: Bool = false
+    @State var detectedXcodeProjectPath: String = ""
+    @State var detectedVSCodeConfigPath: String = ""
+    @State var detectedGitRemoteURL: String = ""
+    @State var preflightChecklist: PreflightChecklist = .init()
     @State var activeWorkspaceSource: String = "Auto"
     @State var isApplyingProjectDefaults: Bool = false
     @State var selectedContextSource: ProjectContextSource = .auto
@@ -88,9 +103,9 @@ struct ContentView: View {
         static let cardRadius: CGFloat = 14
         static let contentMinWidth: CGFloat = 1460
         static let contentIdealWidth: CGFloat = 1600
-        static let contentMinHeight: CGFloat = 820
-        static let contentIdealHeight: CGFloat = 900
-        static let releaseContextScrollableHeight: CGFloat = 78
+        static let contentMinHeight: CGFloat = 940
+        static let contentIdealHeight: CGFloat = 1020
+        static let releaseContextScrollableHeight: CGFloat = 260
         static let outputHeight: CGFloat = 180
         static let topRowCardMinHeight: CGFloat = 220
         static let middleRowCardMinHeight: CGFloat = 330
@@ -116,11 +131,11 @@ struct ContentView: View {
     var contentPadding: CGFloat { isCompactLayout ? 22 : 30 }
     var stackSpacing: CGFloat { isCompactLayout ? 12 : UI.space16 }
     var rowSpacing: CGFloat { isCompactLayout ? 12 : UI.space16 }
-    var notesMinHeightValue: CGFloat { isCompactLayout ? 90 : 110 }
-    var notesMaxHeightValue: CGFloat { isCompactLayout ? 124 : 145 }
+    var notesMinHeightValue: CGFloat { isCompactLayout ? 140 : 180 }
+    var notesMaxHeightValue: CGFloat { isCompactLayout ? 140 : 160 }
     var outputHeightValue: CGFloat { isCompactLayout ? 154 : UI.outputHeight }
-    var releaseContextScrollableHeightValue: CGFloat { isCompactLayout ? 58 : UI.releaseContextScrollableHeight }
-    var topRowCardHeightValue: CGFloat { isReleaseContextExpanded ? (isCompactLayout ? 760 : 840) : UI.topRowCardMinHeight }
+    var releaseContextScrollableHeightValue: CGFloat { isCompactLayout ? 200 : UI.releaseContextScrollableHeight }
+    var topRowCardHeightValue: CGFloat { UI.topRowCardMinHeight }
     var layoutMinimumWidth: CGFloat {
         let spacingTotal = rowSpacing * 2
         let contentPaddingTotal = contentPadding * 2
@@ -187,14 +202,28 @@ struct ContentView: View {
             Text(alertMessage)
         }
         .onAppear {
-            refreshProjectOptions()
+            refreshProjectOptionsInteractive()
+            refreshPreflightChecklist()
             applyProjectDefaultsIfNeeded(for: repoPath, force: true)
         }
         .onChange(of: repoPath) { _, newValue in
             applyProjectDefaultsIfNeeded(for: newValue, force: false)
+            refreshPreflightChecklist()
         }
         .onChange(of: selectedContextSource) { _, _ in
             applyProjectDefaultsIfNeeded(for: repoPath, force: true)
+        }
+        .onChange(of: releaseTag) { _, _ in
+            refreshPreflightChecklist()
+        }
+        .onChange(of: dryRunOnly) { _, _ in
+            refreshPreflightChecklist()
+        }
+        .onChange(of: triggerNotarized) { _, _ in
+            refreshPreflightChecklist()
+        }
+        .onChange(of: useGitHubHostedNotarized) { _, _ in
+            refreshPreflightChecklist()
         }
     }
 }
