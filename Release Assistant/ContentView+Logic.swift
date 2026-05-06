@@ -9,9 +9,13 @@ import FoundationModels
 
 extension ContentView {
     func openHelpDocumentation() {
-        let path = "/Users/h3p/Coding/XCode Projects/Release Assistant/README.md"
-        guard FileManager.default.fileExists(atPath: path) else {
-            alertMessage = "Help file not found at: \(path)"
+        let fm = FileManager.default
+        let candidates = [
+            "\(repoPath)/README.md",
+            Bundle.main.path(forResource: "README", ofType: "md") ?? ""
+        ].filter { !$0.isEmpty }
+        guard let path = candidates.first(where: { fm.fileExists(atPath: $0) }) else {
+            alertMessage = "Help file not found. Expected README.md in the selected repo."
             showAlert = true
             return
         }
@@ -250,15 +254,13 @@ extension ContentView {
 
     func isGitHubAuthenticated(host: String) -> Bool {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cmd: String
+        let status: Int32?
         if trimmedHost.isEmpty || trimmedHost.lowercased() == "github.com" {
-            cmd = "gh auth status >/dev/null 2>&1; printf \"%s\" $?"
+            status = runProcessStatus(executable: "/usr/bin/env", arguments: ["gh", "auth", "status"])
         } else {
-            cmd = "gh auth status --hostname \"\(trimmedHost)\" >/dev/null 2>&1; printf \"%s\" $?"
+            status = runProcessStatus(executable: "/usr/bin/env", arguments: ["gh", "auth", "status", "--hostname", trimmedHost])
         }
-        let status = runCapture(cmd)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return status == "0"
+        return status == 0
     }
 
     func isSafeShellValue(_ value: String) -> Bool {
@@ -280,28 +282,89 @@ extension ContentView {
     }
 
     func refreshProjectOptions() {
-        let basePath = "/Users/h3p/Coding/XCode Projects"
         let fm = FileManager.default
         var discovered: [ProjectOption] = []
+        var readableBaseCount = 0
+        let trimmedRepoPath = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultBase = "/Users/\(NSUserName())/Coding/XCode Projects"
+        let legacyBase = "/Users/h3p/Coding/XCode Projects"
+        let dynamicBase = trimmedRepoPath.isEmpty ? "" : URL(fileURLWithPath: trimmedRepoPath).deletingLastPathComponent().path
+        var basePaths: [String] = [dynamicBase, defaultBase, legacyBase]
+        basePaths = Array(Set(basePaths.filter { !$0.isEmpty })).sorted()
 
-        if let entries = try? fm.contentsOfDirectory(atPath: basePath) {
+        for basePath in basePaths {
+            guard let entries = try? fm.contentsOfDirectory(atPath: basePath) else { continue }
+            readableBaseCount += 1
             for entry in entries.sorted() {
                 let fullPath = "\(basePath)/\(entry)"
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: fullPath, isDirectory: &isDir), isDir.boolValue else { continue }
 
-                let hasReleaseAll = fm.isExecutableFile(atPath: "\(fullPath)/scripts/release_all.sh")
-                let hasReleasePrep = fm.isExecutableFile(atPath: "\(fullPath)/scripts/release_prep.sh")
-                if hasReleaseAll || hasReleasePrep {
+                if repoContainsReleaseScripts(fullPath) {
                     discovered.append(ProjectOption(id: fullPath, name: entry, path: fullPath))
                 }
             }
         }
-
-        projectOptions = discovered
-        if discovered.contains(where: { $0.path == repoPath }) {
-            selectedProjectPath = repoPath
+        if repoContainsReleaseScripts(trimmedRepoPath) {
+            let fallbackName = URL(fileURLWithPath: trimmedRepoPath).lastPathComponent
+            discovered.append(ProjectOption(id: trimmedRepoPath, name: fallbackName.isEmpty ? "Selected Repo" : fallbackName, path: trimmedRepoPath))
         }
+        projectOptions = Array(Set(discovered)).sorted { $0.name.lowercased() < $1.name.lowercased() }
+        if projectOptions.contains(where: { $0.path == repoPath }) {
+            selectedProjectPath = repoPath
+        } else if !projectOptions.isEmpty, !repoContainsReleaseScripts(repoPath) {
+            repoPath = projectOptions[0].path
+            selectedProjectPath = projectOptions[0].path
+        } else if !selectedProjectPath.isEmpty, !projectOptions.contains(where: { $0.path == selectedProjectPath }) {
+            selectedProjectPath = ""
+        }
+
+        if projectOptions.isEmpty && readableBaseCount == 0 {
+            statusMessage = "Auto-detect has no folder access. Choose a repository folder."
+        }
+    }
+
+    @MainActor
+    func chooseRepoPath() {
+#if os(macOS)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Select"
+        panel.message = "Select your release repository folder."
+
+        if panel.runModal() == .OK, let url = panel.url {
+            repoPath = url.path
+            selectedProjectPath = url.path
+            refreshProjectOptions()
+            applyProjectDefaultsIfNeeded(for: url.path, force: true)
+            refreshPreflightChecklist()
+            statusMessage = "Repository selected: \(URL(fileURLWithPath: url.path).lastPathComponent)"
+        } else {
+            statusMessage = "No repository selected."
+        }
+#endif
+    }
+
+    @MainActor
+    func refreshProjectOptionsInteractive() {
+        refreshProjectOptions()
+        if projectOptions.isEmpty || !repoContainsReleaseScripts(repoPath) {
+            chooseRepoPath()
+        } else {
+            statusMessage = "Detected \(projectOptions.count) release project(s)."
+        }
+    }
+
+    func repoContainsReleaseScripts(_ path: String) -> Bool {
+        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPath.isEmpty else { return false }
+        let fm = FileManager.default
+        let releaseAll = "\(trimmedPath)/scripts/release_all.sh"
+        let releasePrep = "\(trimmedPath)/scripts/release_prep.sh"
+        return fm.fileExists(atPath: releaseAll) || fm.fileExists(atPath: releasePrep)
     }
 
     func applyProjectDefaultsIfNeeded(for path: String, force: Bool) {
@@ -314,10 +377,20 @@ extension ContentView {
 
         hasXcodeWorkspace = hasXcodeProject(in: trimmedPath)
         hasVSCodeWorkspace = hasVSCodeProject(in: trimmedPath)
+        detectedXcodeProjectPath = firstXcodeProjectFilePath(in: trimmedPath) ?? ""
+        detectedVSCodeConfigPath = firstVSCodeConfigPath(in: trimmedPath) ?? ""
+        detectedGitRemoteURL = loadGitRemoteURL(in: trimmedPath)
         let remote = loadGitRemoteInfo(in: trimmedPath)
         hasGitHubWorkspace = remote.slug != nil || remote.host != nil
         detectedGitHubHost = remote.host ?? ""
         detectedRepoVisibility = loadGitHubRepoVisibility(slug: remote.slug, host: remote.host) ?? ""
+
+        // Prevent selecting context sources that are unavailable for this repo.
+        if selectedContextSource != .auto, !isContextSourceAvailable(selectedContextSource) {
+            alertMessage = "Source is not available."
+            showAlert = true
+            selectedContextSource = .auto
+        }
 
         let defaults = loadProjectDefaults(from: trimmedPath)
         var loadedSources: [String] = []
@@ -357,17 +430,17 @@ extension ContentView {
 
         switch selectedContextSource {
         case .auto:
-            if defaults.sourceLabel.isEmpty {
-                activeWorkspaceSource = defaults.githubRepo == nil ? "Auto" : "GitHub"
+            if defaults.sourceLabel.isEmpty || !isWorkspaceLabelAvailable(defaults.sourceLabel) {
+                activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: defaults.githubRepo == nil ? "Auto" : "GitHub")
             } else {
                 activeWorkspaceSource = defaults.sourceLabel
             }
         case .xcode:
-            activeWorkspaceSource = "Xcode"
+            activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: "Xcode")
         case .vscode:
-            activeWorkspaceSource = "VS Code"
+            activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: "VS Code")
         case .github:
-            activeWorkspaceSource = "GitHub"
+            activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: "GitHub")
         }
 
         if !loadedSources.isEmpty {
@@ -376,6 +449,46 @@ extension ContentView {
         } else if selectedContextSource != .auto {
             statusMessage = "No defaults found for \(selectedContextSource.rawValue)."
         }
+
+        refreshPreflightChecklist()
+    }
+
+    func isContextSourceAvailable(_ source: ProjectContextSource) -> Bool {
+        switch source {
+        case .auto:
+            return true
+        case .xcode:
+            return hasXcodeWorkspace
+        case .vscode:
+            return hasVSCodeWorkspace
+        case .github:
+            return hasGitHubWorkspace
+        }
+    }
+
+    func isWorkspaceLabelAvailable(_ label: String) -> Bool {
+        switch label {
+        case "Xcode":
+            return hasXcodeWorkspace
+        case "VS Code":
+            return hasVSCodeWorkspace
+        case "GitHub":
+            return hasGitHubWorkspace
+        case "Auto":
+            return true
+        default:
+            return false
+        }
+    }
+
+    func preferredAvailableWorkspaceSource(preferred: String) -> String {
+        if isWorkspaceLabelAvailable(preferred) {
+            return preferred
+        }
+        if hasXcodeWorkspace { return "Xcode" }
+        if hasVSCodeWorkspace { return "VS Code" }
+        if hasGitHubWorkspace { return "GitHub" }
+        return "Auto"
     }
 
     func loadProjectDefaults(from repo: String) -> ProjectDefaults {
@@ -444,17 +557,8 @@ extension ContentView {
     }
 
     func loadDefaultsFromXcodeProject(in repo: String) -> ProjectDefaults {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(atPath: repo) else { return ProjectDefaults() }
-
-        var pbxprojPath: String?
-        while let next = enumerator.nextObject() as? String {
-            if next.hasSuffix(".xcodeproj/project.pbxproj") {
-                pbxprojPath = "\(repo)/\(next)"
-                break
-            }
-        }
-        guard let path = pbxprojPath, let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+        guard let path = firstXcodeProjectFilePath(in: repo),
+              let content = try? String(contentsOfFile: path, encoding: .utf8) else {
             return ProjectDefaults()
         }
 
@@ -508,19 +612,36 @@ extension ContentView {
     }
 
     func hasXcodeProject(in repo: String) -> Bool {
-        guard let enumerator = FileManager.default.enumerator(atPath: repo) else { return false }
-        while let next = enumerator.nextObject() as? String {
-            if next.hasSuffix(".xcodeproj/project.pbxproj") {
-                return true
-            }
-        }
-        return false
+        firstXcodeProjectFilePath(in: repo) != nil
     }
 
     func hasVSCodeProject(in repo: String) -> Bool {
-        let fm = FileManager.default
-        return fm.fileExists(atPath: "\(repo)/.vscode/release-assistant.json")
-            || fm.fileExists(atPath: "\(repo)/.vscode/settings.json")
+        firstVSCodeConfigPath(in: repo) != nil
+    }
+
+    func firstXcodeProjectFilePath(in repo: String) -> String? {
+        guard let enumerator = FileManager.default.enumerator(atPath: repo) else { return nil }
+        while let next = enumerator.nextObject() as? String {
+            if next.hasSuffix(".xcodeproj/project.pbxproj") {
+                return "\(repo)/\(next)"
+            }
+        }
+        return nil
+    }
+
+    func firstVSCodeConfigPath(in repo: String) -> String? {
+        let candidates = [
+            "\(repo)/.vscode/release-assistant.json",
+            "\(repo)/.vscode/settings.json"
+        ]
+        return candidates.first(where: { FileManager.default.fileExists(atPath: $0) })
+    }
+
+    func loadGitRemoteURL(in repo: String) -> String {
+        runCaptureProcess(
+            executable: "/usr/bin/git",
+            arguments: ["-C", repo, "remote", "get-url", "origin"]
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func loadReleaseDateFromChangelog(in repo: String, preferredTag: String?) -> String? {
@@ -545,9 +666,11 @@ extension ContentView {
 
     func loadReleaseDateFromGitTag(in repo: String, preferredTag: String?) -> String? {
         func dateForTag(_ tag: String) -> String? {
-            let safeTag = tag.replacingOccurrences(of: "\"", with: "\\\"")
             // Resolve annotated tags to their target commit before reading the commit date.
-            let out = runCapture("/usr/bin/git -C \"\(repo)\" log -1 --format=%cs \"\(safeTag)^{}\"")
+            let out = runCaptureProcess(
+                executable: "/usr/bin/git",
+                arguments: ["-C", repo, "log", "-1", "--format=%cs", "\(tag)^{}"]
+            )
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard out.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
             return out
@@ -558,32 +681,32 @@ extension ContentView {
             if !tag.hasPrefix("v"), let hit = dateForTag("v\(tag)") { return hit }
         }
 
-        let latestTag = runCapture("/usr/bin/git -C \"\(repo)\" describe --tags --abbrev=0")
+        let latestTag = runCaptureProcess(
+            executable: "/usr/bin/git",
+            arguments: ["-C", repo, "describe", "--tags", "--abbrev=0"]
+        )
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !latestTag.isEmpty else { return nil }
         return dateForTag(latestTag)
     }
 
     func loadGitRemoteInfo(in repo: String) -> (host: String?, slug: String?) {
-        let raw = runCapture("/usr/bin/git -C \"\(repo)\" remote get-url origin").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = loadGitRemoteURL(in: repo)
         guard !raw.isEmpty else { return (nil, nil) }
 
-        // Supports:
-        // - https://host/org/repo(.git)
-        // - ssh://git@host/org/repo(.git)
-        // - git@host:org/repo(.git)
-        if let match = raw.range(of: #"(?:https?://|ssh://git@|git@)([^/:]+)[:/](.+?)(?:\.git)?$"#, options: .regularExpression) {
-            let matched = String(raw[match])
-            let parts = matched.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
-            if parts.count == 2 {
-                let hostPart = String(parts[0])
-                    .replacingOccurrences(of: "https://", with: "")
-                    .replacingOccurrences(of: "http://", with: "")
-                    .replacingOccurrences(of: "ssh://git@", with: "")
-                    .replacingOccurrences(of: "git@", with: "")
-                    .replacingOccurrences(of: ":", with: "")
-                let slugPart = String(parts[1]).replacingOccurrences(of: ".git", with: "")
-                return (hostPart.isEmpty ? nil : hostPart, slugPart.isEmpty ? nil : slugPart)
+        let patterns = [
+            #"^(?:https?://|ssh://git@)([^/:]+)[:/](.+?)(?:\.git)?$"#,
+            #"^git@([^:]+):(.+?)(?:\.git)?$"#
+        ]
+        let nsRaw = raw as NSString
+        let fullRange = NSRange(location: 0, length: nsRaw.length)
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            guard let match = regex.firstMatch(in: raw, options: [], range: fullRange), match.numberOfRanges >= 3 else { continue }
+            let host = nsRaw.substring(with: match.range(at: 1))
+            let slug = nsRaw.substring(with: match.range(at: 2))
+            if !host.isEmpty, !slug.isEmpty {
+                return (host, slug)
             }
         }
         return (nil, nil)
@@ -602,13 +725,154 @@ extension ContentView {
             .replacingOccurrences(of: "\"", with: "")
     }
 
-    func runCapture(_ command: String) -> String {
+    func escapeForPerlDoubleQuotedReplacement(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+    }
+
+    func refreshPreflightChecklist() {
+        let trimmedRepo = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRepo.isEmpty else {
+            preflightChecklist = .init(items: [
+                .init(id: "repo", title: "Repository selected", detail: "Set a repo path before running release.", isGood: false)
+            ])
+            return
+        }
+
+        let trimmedTag = normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let gitStatus = runCaptureProcess(
+            executable: "/usr/bin/git",
+            arguments: ["-C", trimmedRepo, "status", "--porcelain"]
+        )
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let isGitClean = gitStatus.isEmpty
+
+        let tagExists: Bool
+        if trimmedTag.isEmpty || trimmedTag == "v" {
+            tagExists = true
+        } else {
+            let existing = runCaptureProcess(
+                executable: "/usr/bin/git",
+                arguments: ["-C", trimmedRepo, "rev-parse", "-q", "--verify", "refs/tags/\(trimmedTag)"]
+            )
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            tagExists = !existing.isEmpty
+        }
+
+        let hasTagSection = hasChangelogSection(in: trimmedRepo, tag: trimmedTag)
+        let enterprise = isGitHubEnterpriseEnvironment()
+        let missingWorkflows = missingRequiredWorkflowFiles(
+            in: trimmedRepo,
+            effectiveDryRun: dryRunOnly,
+            triggerNotarized: triggerNotarized,
+            useGitHubHostedNotarized: useGitHubHostedNotarized,
+            enterpriseEnvironment: enterprise
+        )
+
+        preflightChecklist = .init(items: [
+            .init(
+                id: "clean_git",
+                title: "Clean git tree",
+                detail: isGitClean ? "No unstaged or uncommitted changes." : "Working tree has changes. Commit/stash before full release.",
+                isGood: isGitClean
+            ),
+            .init(
+                id: "tag_absent",
+                title: "Tag absent",
+                detail: (trimmedTag.isEmpty || trimmedTag == "v")
+                    ? "Set a valid release tag first."
+                    : (tagExists ? "Tag \(trimmedTag) already exists." : "Tag \(trimmedTag) is available."),
+                isGood: !(trimmedTag.isEmpty || trimmedTag == "v") && !tagExists
+            ),
+            .init(
+                id: "changelog_entry",
+                title: "CHANGELOG entry",
+                detail: hasTagSection
+                    ? "Found a changelog section for \(trimmedTag)."
+                    : "Missing CHANGELOG section for \(trimmedTag).",
+                isGood: hasTagSection
+            ),
+            .init(
+                id: "workflow_files",
+                title: "Workflow files",
+                detail: missingWorkflows.isEmpty
+                    ? (dryRunOnly ? "Dry-run mode: workflow files optional." : "Required workflow files are present.")
+                    : "Missing: \(missingWorkflows.joined(separator: ", "))",
+                isGood: missingWorkflows.isEmpty
+            )
+        ])
+    }
+
+    func hasChangelogSection(in repo: String, tag: String) -> Bool {
+        let candidates = ["CHANGELOG.md", "Changelog.md", "changelog.md"]
+            .map { "\(repo)/\($0)" }
+        guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }),
+              let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+            return false
+        }
+        let trimmedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTag.isEmpty, trimmedTag != "v" else { return false }
+
+        var patterns: [String] = []
+        let escapedTag = NSRegularExpression.escapedPattern(for: trimmedTag)
+        patterns.append(#"(?im)^##\s*(?:\[\s*#(tag)\s*\]|#(tag))\s*-\s*(\d{4}-\d{2}-\d{2})\b"#.replacingOccurrences(of: "#(tag)", with: escapedTag))
+        if trimmedTag.hasPrefix("v"), trimmedTag.count > 1 {
+            let noV = String(trimmedTag.dropFirst())
+            let escapedNoV = NSRegularExpression.escapedPattern(for: noV)
+            patterns.append(#"(?im)^##\s*(?:\[\s*#(tag)\s*\]|#(tag))\s*-\s*(\d{4}-\d{2}-\d{2})\b"#.replacingOccurrences(of: "#(tag)", with: escapedNoV))
+        }
+
+        return patterns.contains { pattern in
+            content.range(of: pattern, options: .regularExpression) != nil
+        }
+    }
+
+    func contextDiagnosticsText() -> String {
+        let repo = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let xcodeHit = detectedXcodeProjectPath.isEmpty ? "none" : detectedXcodeProjectPath
+        let vscodeHit = detectedVSCodeConfigPath.isEmpty ? "none" : detectedVSCodeConfigPath
+        let remoteValue = detectedGitRemoteURL.isEmpty ? "none" : detectedGitRemoteURL
+        let visibilityCommand: String
+        if detectedGitHubRepo.isEmpty {
+            visibilityCommand = "skipped (repo slug unavailable)"
+        } else if detectedGitHubHost.isEmpty || detectedGitHubHost.lowercased() == "github.com" {
+            visibilityCommand = "gh repo view \"\(detectedGitHubRepo)\" --json visibility --jq .visibility"
+        } else {
+            visibilityCommand = "gh repo view \"\(detectedGitHubRepo)\" --hostname \"\(detectedGitHubHost)\" --json visibility --jq .visibility"
+        }
+
+        return """
+        Xcode check:
+          scan: \(repo)/**/*.xcodeproj/project.pbxproj
+          hit: \(xcodeHit)
+        VS Code checks:
+          file: \(repo)/.vscode/release-assistant.json
+          file: \(repo)/.vscode/settings.json
+          hit: \(vscodeHit)
+        GitHub checks:
+          cmd: /usr/bin/git -C "\(repo)" remote get-url origin
+          remote: \(remoteValue)
+          parsed host: \(detectedGitHubHost.isEmpty ? "none" : detectedGitHubHost)
+          parsed slug: \(detectedGitHubRepo.isEmpty ? "none" : detectedGitHubRepo)
+          visibility cmd: \(visibilityCommand)
+        """
+    }
+
+    func runCaptureProcess(executable: String, arguments: [String], workingDirectory: String? = nil) -> String {
         let process = Process()
-        process.launchPath = "/bin/zsh"
-        process.arguments = ["-lc", command]
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        if let workingDirectory, !workingDirectory.isEmpty {
+            process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+        }
+
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = Pipe()
+
         do {
             try process.run()
             process.waitUntilExit()
@@ -619,68 +883,21 @@ extension ContentView {
         }
     }
 
-    func runCommand(_ command: String) {
-        isRunning = true
-        output = releaseAuditHeader(for: command)
-        statusMessage = "Running command..."
-        lastRunSucceeded = nil
-        workflowProgress = 0.03
-        workflowStage = "Starting command..."
-        if aiMonitorEnabled {
-            aiStatus = "Monitoring workflow output..."
-            aiAdvice = "Waiting for workflow logs."
-        } else {
-            aiStatus = "Monitoring disabled."
-        }
-        isAIAnalyzing = false
-
+    func runProcessStatus(executable: String, arguments: [String], workingDirectory: String? = nil) -> Int32? {
         let process = Process()
-        process.launchPath = "/bin/zsh"
-        process.arguments = ["-lc", command]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { return }
-            if let text = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async {
-                    appendOutputChunk(text)
-                }
-            }
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        if let workingDirectory, !workingDirectory.isEmpty {
+            process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
         }
-
-        process.terminationHandler = { process in
-            DispatchQueue.main.async {
-                isRunning = false
-                let succeeded = process.terminationStatus == 0
-                lastRunSucceeded = succeeded
-                statusMessage = succeeded ? "Command completed successfully." : "Command failed with exit code \(process.terminationStatus)."
-                workflowProgress = succeeded ? 1.0 : max(workflowProgress, 0.92)
-                workflowStage = succeeded ? "Completed successfully." : "Failed."
-                if succeeded {
-                    if aiMonitorEnabled {
-                        aiStatus = "No critical issues detected."
-                    }
-                } else if aiMonitorEnabled {
-                    Task {
-                        await analyzeOutputWithAI(
-                            trigger: "Command finished with failure. Diagnose root cause and provide next steps.",
-                            final: true
-                        )
-                    }
-                }
-            }
-        }
-
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
         do {
             try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
         } catch {
-            isRunning = false
-            alertMessage = "Failed to run command: \(error.localizedDescription)"
-            showAlert = true
+            return nil
         }
     }
 
@@ -708,12 +925,13 @@ extension ContentView {
         process.standardOutput = pipe
         process.standardError = pipe
 
-        pipe.fileHandleForReading.readabilityHandler = { handle in
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            guard let self = self else { return }
             let data = handle.availableData
             if data.isEmpty { return }
             if let text = String(data: data, encoding: .utf8) {
                 DispatchQueue.main.async {
-                    appendOutputChunk(text)
+                    self.appendOutputChunk(text)
                 }
             }
         }
@@ -763,14 +981,21 @@ extension ContentView {
     func loadGitHubRepoVisibility(slug: String?, host: String?) -> String? {
         guard let slug, !slug.isEmpty else { return nil }
         let h = (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let cmd: String
+        let out: String
         if h.isEmpty || h.lowercased() == "github.com" {
-            cmd = "gh repo view \"\(slug)\" --json visibility --jq .visibility"
+            out = runCaptureProcess(
+                executable: "/usr/bin/env",
+                arguments: ["gh", "repo", "view", slug, "--json", "visibility", "--jq", ".visibility"]
+            )
         } else {
-            cmd = "gh repo view \"\(slug)\" --hostname \"\(h)\" --json visibility --jq .visibility"
+            out = runCaptureProcess(
+                executable: "/usr/bin/env",
+                arguments: ["gh", "repo", "view", slug, "--hostname", h, "--json", "visibility", "--jq", ".visibility"]
+            )
         }
-        let out = runCapture(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
-        return out.isEmpty ? nil : out
+        let trimmedOut = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmedOut.lowercased()
+        return ["public", "private", "internal"].contains(normalized) ? normalized : nil
     }
 
     func releaseAuditHeader(for command: String) -> String {
@@ -900,7 +1125,7 @@ extension ContentView {
         }
 
 #if canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
+        if #available(macOS 15.0, *) {
             let model = SystemLanguageModel.default
             if model.availability == .available {
                 do {

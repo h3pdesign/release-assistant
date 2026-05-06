@@ -8,7 +8,7 @@ struct ReleaseAssistantApp: App {
             ContentView()
                 .background(TransparentWindowConfigurator())
         }
-        .defaultSize(width: 1500, height: 980)
+        .defaultSize(width: 1500, height: 1080)
         .windowResizability(.automatic)
         .windowStyle(.hiddenTitleBar)
     }
@@ -36,7 +36,7 @@ private struct TransparentWindowConfigurator: NSViewRepresentable {
                 window.isOpaque = false
                 window.backgroundColor = .clear
                 window.isMovableByWindowBackground = true
-                let minimumSize = NSSize(width: 1360, height: 860)
+                let minimumSize = NSSize(width: 1360, height: 980)
                 window.minSize = minimumSize
                 let autosaveName = NSWindow.FrameAutosaveName("ReleaseAssistantMainWindow")
                 window.setFrameAutosaveName(autosaveName)

@@ -445,8 +445,11 @@ extension ContentView {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .padding(5)
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(4)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(scheme == .dark ? 0.18 : 0.24), lineWidth: 1)
@@ -455,11 +458,8 @@ extension ContentView {
     }
 
     func preferredBrandIcon() -> NSImage {
-        if let primaryNamedIcon = NSImage(named: "App.Icon") {
+        if let primaryNamedIcon = NSImage(named: "AppIcon") {
             return primaryNamedIcon
-        }
-        if let appIconSetIcon = NSImage(named: "AppIcon") {
-            return appIconSetIcon
         }
         return NSApp.applicationIconImage
     }

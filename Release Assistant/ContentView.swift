@@ -50,7 +50,7 @@ struct ContentView: View {
     @State var isRunning: Bool = false
     @State var output: String = ""
     @State var statusMessage: String = ""
-    @State var lastRunSucceeded: Bool? = nil
+    @State var lastRunSucceeded: Bool?
     @State var showAlert: Bool = false
     @State var alertMessage: String = ""
     @State var projectOptions: [ProjectOption] = []
