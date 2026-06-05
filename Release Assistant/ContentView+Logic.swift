@@ -925,13 +925,12 @@ extension ContentView {
         process.standardOutput = pipe
         process.standardError = pipe
 
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            guard let self = self else { return }
+        pipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty { return }
             if let text = String(data: data, encoding: .utf8) {
                 DispatchQueue.main.async {
-                    self.appendOutputChunk(text)
+                    appendOutputChunk(text)
                 }
             }
         }
@@ -1125,7 +1124,7 @@ extension ContentView {
         }
 
 #if canImport(FoundationModels)
-        if #available(macOS 15.0, *) {
+        if #available(macOS 26.0, *) {
             let model = SystemLanguageModel.default
             if model.availability == .available {
                 do {

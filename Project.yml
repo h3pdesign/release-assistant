@@ -9,7 +9,7 @@ settings:
     CURRENT_PROJECT_VERSION: "12"
     DEVELOPMENT_TEAM: "CS727NF72U"
     CODE_SIGN_STYLE: Automatic
-    SWIFT_VERSION: "5.9"
+    SWIFT_VERSION: "6.0"
 
 targets:
   ReleaseAssistant:
