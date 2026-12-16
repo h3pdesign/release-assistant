@@ -4,6 +4,31 @@ Release Assistant is a macOS desktop app for running and checking a script-based
 
 Use the **Help** button in the app to open this guide.
 
+[![CI](https://github.com/h3pdesign/release-assistant/actions/workflows/pre-release-ci.yml/badge.svg)](https://github.com/h3pdesign/release-assistant/actions/workflows/pre-release-ci.yml)
+
+![Release Assistant main window with project, release context and preflight checks](docs/screenshots/main.png)
+
+## Features
+
+- Preflight checks for the git tree, tag, CHANGELOG entry and workflow files before anything is published.
+- Runs a local `scripts/release_all.sh` pipeline or dispatches a GitHub Actions release workflow.
+- Dry-run mode that stops before tagging and publishing.
+- Reads version, tag, date and artifact names from the Xcode project, CHANGELOG and GitHub.
+- Live command output with on-device analysis of failures.
+
+![Output of a pipeline dry-run](docs/screenshots/output.png)
+
+Screenshots show a sample project inside a generic laptop frame.
+
+## Requirements
+
+- macOS 26 or later.
+- `git`, and the GitHub CLI (`gh`) for GitHub features.
+
+## Install
+
+Download `Release.Assistant.app.zip` from the [Releases page](https://github.com/h3pdesign/release-assistant/releases) once a release is published, or build from source with `scripts/build.sh Release`.
+
 ## Quick Start
 
 1. Select a project or enter its repository path.
