@@ -8,14 +8,16 @@ import FoundationModels
 #endif
 
 extension ContentView {
+    // MARK: - Help
+
     func openHelpDocumentation() {
         let fm = FileManager.default
         let candidates = [
-            "\(repoPath)/README.md",
-            Bundle.main.path(forResource: "README", ofType: "md") ?? ""
+            Bundle.main.path(forResource: "README", ofType: "md") ?? "",
+            "\(repoPath)/README.md"
         ].filter { !$0.isEmpty }
         guard let path = candidates.first(where: { fm.fileExists(atPath: $0) }) else {
-            alertMessage = "Help file not found. Expected README.md in the selected repo."
+            alertMessage = "Help documentation is unavailable. Reinstall Release Assistant or see the project README."
             showAlert = true
             return
         }
@@ -24,15 +26,7 @@ extension ContentView {
 #endif
     }
 
-    struct ProjectDefaults {
-        var version: String?
-        var releaseTag: String?
-        var releaseDate: String?
-        var zipPath: String?
-        var githubRepo: String?
-        var sourceLabel: String = ""
-        var releaseDateSourceLabel: String?
-    }
+    // MARK: - Release actions
 
     func normalizedReleaseTag() -> String {
         let trimmed = releaseTag.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -42,7 +36,20 @@ extension ContentView {
         return "v\(trimmed)"
     }
 
+    /// The inspection is read in the background; commands must not start from data of another repository.
+    func ensureInspectionIsCurrent() -> Bool {
+        if inspection.repo == trimmedRepoPath, !trimmedRepoPath.isEmpty {
+            return true
+        }
+        alertMessage = trimmedRepoPath.isEmpty
+            ? "Select a repository first."
+            : "Still reading the repository. Try again in a moment."
+        showAlert = true
+        return false
+    }
+
     func runReleasePipeline(dryRunOverride: Bool?) {
+        guard !isRunning, ensureInspectionIsCurrent() else { return }
         let tag = normalizedReleaseTag()
         if tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tag == "v" {
             alertMessage = "Release tag is required."
@@ -56,15 +63,27 @@ extension ContentView {
             effectiveDryRun: effectiveDryRun,
             triggerNotarized: triggerNotarized,
             useGitHubHostedNotarized: useGitHubHostedNotarized,
-            enterpriseEnvironment: enterprise
+            enterpriseEnvironment: enterprise,
+            executionMode: releaseExecutionMode
         )
         if !security.isSecure {
             alertMessage = "Security guard blocked release:\n\n" + security.issues.joined(separator: "\n")
             showAlert = true
             return
         }
+
+        if releaseExecutionMode == .githubRemote {
+            runRemoteReleaseWorkflow(effectiveDryRun: effectiveDryRun)
+            return
+        }
+
+        guard inspection.hasReleaseAllScript else {
+            alertMessage = "Missing scripts/release_all.sh in the selected repository. Add the release script or switch the runner to GitHub remote workflow."
+            showAlert = true
+            return
+        }
+
         let missingWorkflowFiles = missingRequiredWorkflowFiles(
-            in: repoPath,
             effectiveDryRun: effectiveDryRun,
             triggerNotarized: triggerNotarized,
             useGitHubHostedNotarized: useGitHubHostedNotarized,
@@ -72,10 +91,8 @@ extension ContentView {
         )
         if !missingWorkflowFiles.isEmpty {
             let missingList = missingWorkflowFiles.map { "- \($0)" }.joined(separator: "\n")
-            let installerPath = "\(repoPath)/scripts/setup_release_workflows.sh"
-            let hasInstaller = FileManager.default.isExecutableFile(atPath: installerPath)
             let installHint: String
-            if hasInstaller {
+            if inspection.hasSetupScript {
                 installHint = """
                 Install templates with:
                 ./scripts/setup_release_workflows.sh --target "\(repoPath)" --commit
@@ -116,24 +133,182 @@ extension ContentView {
         runProcessCommand(
             executable: "/usr/bin/env",
             arguments: ["bash"] + args,
-            workingDirectory: repoPath
+            workingDirectory: trimmedRepoPath
         )
     }
 
-    func installWorkflowTemplates() {
-        let installerPath = "\(repoPath)/scripts/setup_release_workflows.sh"
-        guard FileManager.default.isExecutableFile(atPath: installerPath) else {
-            alertMessage = "Missing executable installer: scripts/setup_release_workflows.sh"
+    func runRemoteReleaseWorkflow(effectiveDryRun: Bool) {
+        guard let githubCLI = githubCLIExecutablePath() else {
+            showGitHubCLIUnavailableAlert()
+            return
+        }
+        guard let plan = inspection.remotePlan else {
+            alertMessage = "No remote release workflow found. Expected a `.github/workflows/*.yml` file with `workflow_dispatch` and a tag input."
+            showAlert = true
+            return
+        }
+        if effectiveDryRun && plan.dryRunInput == nil {
+            alertMessage = "Selected remote workflow does not declare a dry-run input. Use full remote release or add a `dry_run` workflow_dispatch input."
             showAlert = true
             return
         }
 
-        let enterpriseFlag = isGitHubEnterpriseEnvironment() ? " --enterprise-selfhosted" : ""
-        var args = ["bash", "./scripts/setup_release_workflows.sh", "--target", repoPath, "--commit"]
-        if !enterpriseFlag.isEmpty {
+        let trimmedDate = releaseDate.trimmingCharacters(in: .whitespacesAndNewlines)
+        var args = ["workflow", "run", plan.fileName]
+        if let repoSelector = githubRepoSelector(), !repoSelector.isEmpty {
+            args += ["--repo", repoSelector]
+        }
+        args += ["-f", "\(plan.tagInput)=\(normalizedReleaseTag())"]
+        if let dateInput = plan.dateInput, !trimmedDate.isEmpty {
+            args += ["-f", "\(dateInput)=\(trimmedDate)"]
+        }
+        if let dryRunInput = plan.dryRunInput {
+            args += ["-f", "\(dryRunInput)=\(effectiveDryRun ? "true" : "false")"]
+        }
+
+        runProcessCommand(
+            executable: githubCLI,
+            arguments: args,
+            workingDirectory: trimmedRepoPath,
+            successMessage: "Workflow \(plan.fileName) dispatched. Use Workflows to follow the run on GitHub."
+        )
+    }
+
+    func runPreflightOnly() {
+        guard !isRunning, ensureInspectionIsCurrent() else { return }
+        guard inspection.hasPreflightScript else {
+            alertMessage = "Missing scripts/ci/release_preflight.sh in the selected repository."
+            showAlert = true
+            return
+        }
+        runProcessCommand(
+            executable: "/usr/bin/env",
+            arguments: ["bash", "./scripts/ci/release_preflight.sh", normalizedReleaseTag()],
+            workingDirectory: trimmedRepoPath
+        )
+    }
+
+    func installWorkflowTemplates() {
+        guard !isRunning, ensureInspectionIsCurrent() else { return }
+        guard inspection.hasSetupScript else {
+            if releaseExecutionMode == .githubRemote, let plan = inspection.remotePlan {
+                alertMessage = "Remote workflow is already available: .github/workflows/\(plan.fileName)"
+            } else {
+                alertMessage = "Missing executable installer: scripts/setup_release_workflows.sh"
+            }
+            showAlert = true
+            return
+        }
+
+        var args = ["bash", "./scripts/setup_release_workflows.sh", "--target", trimmedRepoPath, "--commit"]
+        if isGitHubEnterpriseEnvironment(), setupScriptSupportsFlag("--enterprise-selfhosted") {
             args.insert("--enterprise-selfhosted", at: args.count - 1)
         }
-        runProcessCommand(executable: "/usr/bin/env", arguments: args, workingDirectory: repoPath)
+        if releaseExecutionMode == .githubRemote, let remoteFlag = supportedRemoteSetupFlag() {
+            args.insert(remoteFlag, at: args.count - 1)
+        }
+        runProcessCommand(executable: "/usr/bin/env", arguments: args, workingDirectory: trimmedRepoPath)
+    }
+
+    func updateCask() {
+        guard !isRunning, ensureInspectionIsCurrent() else { return }
+        let shaValue = sha256.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !shaValue.isEmpty else {
+            alertMessage = "SHA256 is required to update the cask. Enter it in Release Metadata or use Compute."
+            showAlert = true
+            return
+        }
+        guard let caskPath = inspection.caskPath else {
+            alertMessage = "No cask file found. Expected a single cask (or one named after the product) under homebrew-tap/Casks."
+            showAlert = true
+            return
+        }
+        let escapedVersion = escapeForPerlDoubleQuotedReplacement(version.trimmingCharacters(in: .whitespacesAndNewlines))
+        let escapedSha = escapeForPerlDoubleQuotedReplacement(shaValue)
+        let script = "s/version \\\"[^\\\"]+\\\"/version \\\"\(escapedVersion)\\\"/g; s/sha256 \\\"[^\\\"]+\\\"/sha256 \\\"\(escapedSha)\\\"/g"
+        runProcessCommand(
+            executable: "/usr/bin/perl",
+            arguments: ["-0pi", "-e", script, caskPath],
+            workingDirectory: trimmedRepoPath
+        )
+    }
+
+    func createManualRelease() {
+        guard !isRunning, ensureInspectionIsCurrent() else { return }
+        guard let githubCLI = githubCLIExecutablePath() else {
+            showGitHubCLIUnavailableAlert()
+            return
+        }
+        let tag = normalizedReleaseTag()
+        let title = productName.isEmpty ? tag : "\(productName) \(tag)"
+        runProcessCommand(
+            executable: githubCLI,
+            arguments: [
+                "release", "create", tag,
+                "--title", title,
+                "--notes", notes,
+                zipPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            ],
+            workingDirectory: trimmedRepoPath
+        )
+    }
+
+    func resolvedZipPath() -> String {
+        let zip = zipPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !zip.isEmpty else { return "" }
+        return zip.hasPrefix("/") ? zip : "\(trimmedRepoPath)/\(zip)"
+    }
+
+    func computeSHA256() {
+        let path = resolvedZipPath()
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
+            alertMessage = "Zip file not found. Check Zip Path in Release Metadata (relative to the repository or absolute)."
+            showAlert = true
+            return
+        }
+        statusMessage = "Computing SHA256..."
+        Task {
+            let out = await Task.detached(priority: .userInitiated) {
+                ReleaseShell.capture("/usr/bin/shasum", ["-a", "256", path])
+            }.value
+            let hash = out.split(separator: " ").first.map(String.init) ?? ""
+            if hash.count == 64 {
+                sha256 = hash
+                statusMessage = "SHA256 computed for \(URL(fileURLWithPath: path).lastPathComponent)."
+            } else {
+                statusMessage = "Could not compute SHA256."
+            }
+        }
+    }
+
+    // MARK: - Setup and workflow status (derived from the cached inspection, no disk access)
+
+    func firstTimeSetupStatus() -> String {
+        guard !trimmedRepoPath.isEmpty else { return "Select a repository first." }
+        guard inspection.repo == trimmedRepoPath else { return "Checking..." }
+        let setupScript = inspection.hasSetupScript ? "installer ready" : "installer missing"
+        switch releaseExecutionMode {
+        case .localScripts:
+            let releaseScript = inspection.hasReleaseAllScript ? "release_all ready" : "release_all missing"
+            return "\(releaseScript), \(setupScript)"
+        case .githubRemote:
+            if let plan = inspection.remotePlan {
+                return "remote workflow ready: \(plan.fileName), \(setupScript)"
+            }
+            return "remote workflow missing, \(setupScript)"
+        }
+    }
+
+    func setupScriptSupportsFlag(_ flag: String) -> Bool {
+        inspection.setupScriptContent.contains(flag)
+    }
+
+    func supportedRemoteSetupFlag() -> String? {
+        ["--remote-release", "--remote", "--github-remote"].first(where: setupScriptSupportsFlag)
+    }
+
+    func githubRepoSelector() -> String? {
+        RepoInspector.repoSelector(host: detectedGitHubHost, slug: detectedGitHubRepo)
     }
 
     func requiredWorkflowFiles(
@@ -157,55 +332,30 @@ extension ContentView {
     }
 
     func missingRequiredWorkflowFiles(
-        in repo: String,
         effectiveDryRun: Bool,
         triggerNotarized: Bool,
         useGitHubHostedNotarized: Bool,
         enterpriseEnvironment: Bool
     ) -> [String] {
-        let base = "\(repo)/.github/workflows"
-        return requiredWorkflowFiles(
+        requiredWorkflowFiles(
             effectiveDryRun: effectiveDryRun,
             triggerNotarized: triggerNotarized,
             useGitHubHostedNotarized: useGitHubHostedNotarized,
             enterpriseEnvironment: enterpriseEnvironment
         )
-            .filter { !FileManager.default.fileExists(atPath: "\(base)/\($0)") }
-    }
-
-    func workflowReadinessSummary() -> (isReady: Bool, detail: String) {
-        let enterprise = isGitHubEnterpriseEnvironment()
-        let missing = missingRequiredWorkflowFiles(
-            in: repoPath,
-            effectiveDryRun: dryRunOnly,
-            triggerNotarized: triggerNotarized,
-            useGitHubHostedNotarized: useGitHubHostedNotarized,
-            enterpriseEnvironment: enterprise
-        )
-        if missing.isEmpty {
-            if dryRunOnly {
-                return (true, "Dry-run selected: workflow files are optional for local validation.")
-            }
-            if enterprise {
-                return (true, "Enterprise mode: required self-hosted workflows are present.")
-            }
-            return (true, "Required workflows detected for the selected release mode.")
-        }
-
-        let detail = "Missing: " + missing.joined(separator: ", ")
-        return (false, detail)
+            .filter { !inspection.workflowFiles.contains($0) }
     }
 
     func releaseSecurityStatus(
         effectiveDryRun: Bool,
         triggerNotarized: Bool,
         useGitHubHostedNotarized: Bool,
-        enterpriseEnvironment: Bool
+        enterpriseEnvironment: Bool,
+        executionMode: ReleaseExecutionMode
     ) -> (isSecure: Bool, issues: [String], warnings: [String]) {
         var issues: [String] = []
         var warnings: [String] = []
         let fm = FileManager.default
-        let trimmedRepoPath = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTag = normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDate = releaseDate.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -228,10 +378,13 @@ extension ContentView {
             }
         }
 
-        if triggerNotarized {
-            if !isGitHubAuthenticated(host: detectedGitHubHost) {
+        if triggerNotarized || executionMode == .githubRemote {
+            if !inspection.isGitHubAuthenticated {
                 issues.append("GitHub CLI is not authenticated (`gh auth status` failed).")
             }
+        }
+
+        if triggerNotarized {
             if enterpriseEnvironment && useGitHubHostedNotarized {
                 issues.append("Enterprise host detected: disable GitHub-hosted notarized workflow.")
             }
@@ -252,15 +405,58 @@ extension ContentView {
         return (issues.isEmpty, issues, warnings)
     }
 
-    func isGitHubAuthenticated(host: String) -> Bool {
-        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let status: Int32?
-        if trimmedHost.isEmpty || trimmedHost.lowercased() == "github.com" {
-            status = runProcessStatus(executable: "/usr/bin/env", arguments: ["gh", "auth", "status"])
-        } else {
-            status = runProcessStatus(executable: "/usr/bin/env", arguments: ["gh", "auth", "status", "--hostname", trimmedHost])
+    // MARK: - GitHub
+
+    func githubCLIExecutablePath() -> String? {
+        ReleaseShell.githubCLIPath()
+    }
+
+    func showGitHubCLIUnavailableAlert() {
+        alertMessage = "GitHub CLI (`gh`) was not found. Install it with Homebrew (`brew install gh`) or set RELEASE_ASSISTANT_GH_PATH to its executable path."
+        showAlert = true
+    }
+
+    func connectGitHub() {
+        guard !isRunning else { return }
+        guard let githubCLI = githubCLIExecutablePath() else {
+            showGitHubCLIUnavailableAlert()
+            return
         }
-        return status == 0
+        let host = detectedGitHubHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loginHost = host.isEmpty ? "github.com" : host
+#if os(macOS)
+        guard let loginURL = URL(string: "https://\(loginHost)/login/device"), NSWorkspace.shared.open(loginURL) else {
+            alertMessage = "Unable to open the GitHub sign-in page. Open https://\(loginHost)/login/device and use the code shown in Output."
+            showAlert = true
+            return
+        }
+#endif
+        githubConnectionStatus = "Complete sign-in in browser..."
+        var args = ["auth", "login", "--web", "--scopes", "repo,workflow"]
+        if !host.isEmpty, host.lowercased() != "github.com" {
+            args += ["--hostname", host]
+        }
+        runProcessCommand(executable: githubCLI, arguments: args, workingDirectory: githubCommandWorkingDirectory)
+    }
+
+    func openGitHubWorkflows() {
+        guard let selector = githubRepoSelector(), !selector.isEmpty else {
+            alertMessage = "GitHub repository could not be detected."
+            showAlert = true
+            return
+        }
+        let parts = selector.split(separator: "/", maxSplits: 2).map(String.init)
+        let urlString: String
+        if parts.count == 3 {
+            urlString = "https://\(parts[0])/\(parts[1])/\(parts[2])/actions"
+        } else {
+            urlString = "https://github.com/\(selector)/actions"
+        }
+#if os(macOS)
+        if let url = URL(string: urlString) {
+            NSWorkspace.shared.open(url)
+        }
+#endif
     }
 
     func isSafeShellValue(_ value: String) -> Bool {
@@ -270,6 +466,9 @@ extension ContentView {
 
     func workflowGuidelineText() -> String {
         let host = detectedGitHubHost.isEmpty ? "unknown" : detectedGitHubHost
+        if releaseExecutionMode == .githubRemote {
+            return "Guideline: Remote release uses a workflow_dispatch release workflow through `gh workflow run` on \(host)."
+        }
         if isGitHubEnterpriseEnvironment() {
             return "Guideline: GitHub Enterprise (\(host)) should use self-hosted release workflows (`pre-release-ci.yml` + `release-notarized-selfhosted.yml`) and authenticated `gh` access."
         }
@@ -281,14 +480,16 @@ extension ContentView {
         return detectedGitHubHost.lowercased() != "github.com"
     }
 
+    // MARK: - Project selection
+
     func refreshProjectOptions() {
         let fm = FileManager.default
         var discovered: [ProjectOption] = []
         var readableBaseCount = 0
-        let trimmedRepoPath = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentRepo = trimmedRepoPath
         let defaultBase = "/Users/\(NSUserName())/Coding/XCode Projects"
         let legacyBase = "/Users/h3p/Coding/XCode Projects"
-        let dynamicBase = trimmedRepoPath.isEmpty ? "" : URL(fileURLWithPath: trimmedRepoPath).deletingLastPathComponent().path
+        let dynamicBase = currentRepo.isEmpty ? "" : URL(fileURLWithPath: currentRepo).deletingLastPathComponent().path
         var basePaths: [String] = [dynamicBase, defaultBase, legacyBase]
         basePaths = Array(Set(basePaths.filter { !$0.isEmpty })).sorted()
 
@@ -300,31 +501,40 @@ extension ContentView {
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: fullPath, isDirectory: &isDir), isDir.boolValue else { continue }
 
-                if repoContainsReleaseScripts(fullPath) {
+                if repoLooksLikeReleaseProject(fullPath) {
                     discovered.append(ProjectOption(id: fullPath, name: entry, path: fullPath))
                 }
             }
         }
-        if repoContainsReleaseScripts(trimmedRepoPath) {
-            let fallbackName = URL(fileURLWithPath: trimmedRepoPath).lastPathComponent
-            discovered.append(ProjectOption(id: trimmedRepoPath, name: fallbackName.isEmpty ? "Selected Repo" : fallbackName, path: trimmedRepoPath))
+
+        // A repository the user picked stays selectable even when it has no release scripts yet
+        // (for example a project that only uses a remote workflow).
+        var currentIsDirectory: ObjCBool = false
+        let currentExists = !currentRepo.isEmpty
+            && fm.fileExists(atPath: currentRepo, isDirectory: &currentIsDirectory)
+            && currentIsDirectory.boolValue
+        if currentExists {
+            let fallbackName = URL(fileURLWithPath: currentRepo).lastPathComponent
+            discovered.append(ProjectOption(id: currentRepo, name: fallbackName.isEmpty ? "Selected Repo" : fallbackName, path: currentRepo))
         }
+
         projectOptions = Array(Set(discovered)).sorted { $0.name.lowercased() < $1.name.lowercased() }
-        if projectOptions.contains(where: { $0.path == repoPath }) {
-            selectedProjectPath = repoPath
-        } else if !projectOptions.isEmpty, !repoContainsReleaseScripts(repoPath) {
-            repoPath = projectOptions[0].path
-            selectedProjectPath = projectOptions[0].path
-        } else if !selectedProjectPath.isEmpty, !projectOptions.contains(where: { $0.path == selectedProjectPath }) {
+        if projectOptions.contains(where: { $0.path == currentRepo }) {
+            selectedProjectPath = currentRepo
+        } else if !currentExists, let first = projectOptions.first {
+            repoPath = first.path
+            selectedProjectPath = first.path
+        } else {
             selectedProjectPath = ""
         }
 
-        if projectOptions.isEmpty && readableBaseCount == 0 {
-            statusMessage = "Auto-detect has no folder access. Choose a repository folder."
+        if projectOptions.isEmpty {
+            statusMessage = readableBaseCount == 0
+                ? "Auto-detect has no folder access. Choose a repository folder."
+                : "No release projects found. Choose a repository folder."
         }
     }
 
-    @MainActor
     func chooseRepoPath() {
 #if os(macOS)
         let panel = NSOpenPanel()
@@ -337,101 +547,160 @@ extension ContentView {
 
         if panel.runModal() == .OK, let url = panel.url {
             repoPath = url.path
-            selectedProjectPath = url.path
             refreshProjectOptions()
-            applyProjectDefaultsIfNeeded(for: url.path, force: true)
-            refreshPreflightChecklist()
-            statusMessage = "Repository selected: \(URL(fileURLWithPath: url.path).lastPathComponent)"
-        } else {
-            statusMessage = "No repository selected."
+            statusMessage = "Repository selected: \(url.lastPathComponent)"
         }
 #endif
     }
 
-    @MainActor
-    func refreshProjectOptionsInteractive() {
+    /// Re-reads the project list and the selected repository without changing edited metadata.
+    func refreshProject() {
         refreshProjectOptions()
-        if projectOptions.isEmpty || !repoContainsReleaseScripts(repoPath) {
-            chooseRepoPath()
-        } else {
-            statusMessage = "Detected \(projectOptions.count) release project(s)."
-        }
+        reloadProject(applyDefaults: true, force: false)
     }
 
-    func repoContainsReleaseScripts(_ path: String) -> Bool {
+    func repoLooksLikeReleaseProject(_ path: String) -> Bool {
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty else { return false }
         let fm = FileManager.default
-        let releaseAll = "\(trimmedPath)/scripts/release_all.sh"
-        let releasePrep = "\(trimmedPath)/scripts/release_prep.sh"
-        return fm.fileExists(atPath: releaseAll) || fm.fileExists(atPath: releasePrep)
+        if fm.fileExists(atPath: "\(trimmedPath)/scripts/release_all.sh")
+            || fm.fileExists(atPath: "\(trimmedPath)/scripts/release_prep.sh") {
+            return true
+        }
+        let workflows = (try? fm.contentsOfDirectory(atPath: "\(trimmedPath)/.github/workflows")) ?? []
+        return workflows.contains { $0.lowercased().contains("release") }
     }
 
-    func applyProjectDefaultsIfNeeded(for path: String, force: Bool) {
-        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.isEmpty else { return }
-        guard !isApplyingProjectDefaults else { return }
+    func resetReleaseMetadata() {
+        version = ""
+        releaseTag = ""
+        releaseDate = ""
+        zipPath = ""
+        sha256 = ""
+        productName = ""
+    }
 
-        isApplyingProjectDefaults = true
-        defer { isApplyingProjectDefaults = false }
+    // MARK: - Background inspection
 
-        hasXcodeWorkspace = hasXcodeProject(in: trimmedPath)
-        hasVSCodeWorkspace = hasVSCodeProject(in: trimmedPath)
-        detectedXcodeProjectPath = firstXcodeProjectFilePath(in: trimmedPath) ?? ""
-        detectedVSCodeConfigPath = firstVSCodeConfigPath(in: trimmedPath) ?? ""
-        detectedGitRemoteURL = loadGitRemoteURL(in: trimmedPath)
-        let remote = loadGitRemoteInfo(in: trimmedPath)
-        hasGitHubWorkspace = remote.slug != nil || remote.host != nil
-        detectedGitHubHost = remote.host ?? ""
-        detectedRepoVisibility = loadGitHubRepoVisibility(slug: remote.slug, host: remote.host) ?? ""
+    /// Reads the repository off the main thread, then applies the result. A newer request cancels an older one.
+    func reloadProject(applyDefaults: Bool, force: Bool, debounce: Bool = false) {
+        let repo = trimmedRepoPath
+        inspectionTask?.cancel()
+        guard !repo.isEmpty else {
+            isInspecting = false
+            applyInspection(RepoInspection(), applyDefaults: false, force: false)
+            return
+        }
+
+        let request = RepoInspectionRequest(
+            repo: repo,
+            contextSource: selectedContextSource,
+            currentTag: releaseTag,
+            wantsGitHubWorkflowLookup: releaseExecutionMode == .githubRemote
+        )
+        isInspecting = true
+        rebuildPreflightChecklist()
+        inspectionTask = Task {
+            if debounce {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                RepoInspector.inspect(request)
+            }.value
+            guard !Task.isCancelled else { return }
+            isInspecting = false
+            applyInspection(result, applyDefaults: applyDefaults, force: force)
+        }
+    }
+
+    func applyInspection(_ result: RepoInspection, applyDefaults: Bool, force: Bool) {
+        guard result.repo == trimmedRepoPath else { return }
+        inspection = result
+
+        hasXcodeWorkspace = result.xcodeProjectPath != nil
+        hasVSCodeWorkspace = result.vscodeConfigPath != nil
+        detectedXcodeProjectPath = result.xcodeProjectPath ?? ""
+        detectedVSCodeConfigPath = result.vscodeConfigPath ?? ""
+        detectedGitRemoteURL = result.remoteURL
+        hasGitHubWorkspace = result.slug != nil || result.host != nil
+        detectedGitHubHost = result.host ?? ""
+        detectedGitHubRepo = result.slug ?? ""
+        detectedRepoVisibility = result.visibility ?? ""
+
+        if result.githubCLIPath == nil {
+            githubConnectionStatus = "GitHub CLI not installed"
+        } else {
+            let displayHost = detectedGitHubHost.isEmpty ? "github.com" : detectedGitHubHost
+            githubConnectionStatus = result.isGitHubAuthenticated
+                ? "Connected to \(displayHost)"
+                : "Not connected to \(displayHost)"
+        }
+
+        guard !result.repo.isEmpty else {
+            activeWorkspaceSource = "Auto"
+            rebuildPreflightChecklist()
+            return
+        }
 
         // Prevent selecting context sources that are unavailable for this repo.
         if selectedContextSource != .auto, !isContextSourceAvailable(selectedContextSource) {
-            alertMessage = "Source is not available."
+            alertMessage = "\(selectedContextSource.rawValue) is not available for this repository."
             showAlert = true
             selectedContextSource = .auto
+            return
         }
 
-        let defaults = loadProjectDefaults(from: trimmedPath)
-        var loadedSources: [String] = []
+        let defaults = result.defaults
+        if productName.isEmpty || force {
+            productName = defaults.productName ?? URL(fileURLWithPath: result.repo).lastPathComponent
+        }
 
-        if let detectedVersion = defaults.version, !detectedVersion.isEmpty {
-            let previousTag = normalizedReleaseTag()
-            version = detectedVersion
-            let autoTag = "v\(detectedVersion)"
-            if force || releaseTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || releaseTag == previousTag {
-                releaseTag = defaults.releaseTag ?? autoTag
+        if applyDefaults {
+            var loadedSources: [String] = []
+            let sourceLabel = defaults.sourceLabel.isEmpty ? "Project" : defaults.sourceLabel
+            let tagIsEmpty = releaseTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+            if let detectedVersion = defaults.version, !detectedVersion.isEmpty {
+                version = detectedVersion
+                if force || tagIsEmpty {
+                    releaseTag = defaults.releaseTag ?? "v\(detectedVersion)"
+                }
+                loadedSources.append(sourceLabel)
+            } else if let detectedTag = defaults.releaseTag, !detectedTag.isEmpty, force || tagIsEmpty {
+                releaseTag = detectedTag
             }
-            loadedSources.append(defaults.sourceLabel.isEmpty ? "Project" : defaults.sourceLabel)
-        } else if let detectedTag = defaults.releaseTag, !detectedTag.isEmpty, (force || releaseTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            releaseTag = detectedTag
-        }
 
-        if let detectedZip = defaults.zipPath, !detectedZip.isEmpty, (force || zipPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || zipPath == "Neon.Vision.Editor.app.zip") {
-            zipPath = detectedZip
-            loadedSources.append(defaults.sourceLabel.isEmpty ? "Project" : defaults.sourceLabel)
-        }
-
-        if let detectedReleaseDate = defaults.releaseDate,
-           !detectedReleaseDate.isEmpty,
-           (force || releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            releaseDate = detectedReleaseDate
-            if let source = defaults.releaseDateSourceLabel, !source.isEmpty {
-                loadedSources.append(source)
+            if let detectedZip = defaults.zipPath, !detectedZip.isEmpty,
+               force || zipPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                zipPath = detectedZip
+                loadedSources.append(sourceLabel)
             }
-        }
 
-        if let repo = defaults.githubRepo {
-            detectedGitHubRepo = repo
-            loadedSources.append("GitHub")
-        } else {
-            detectedGitHubRepo = ""
+            if let detectedReleaseDate = defaults.releaseDate, !detectedReleaseDate.isEmpty,
+               force || releaseDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                releaseDate = detectedReleaseDate
+                if let source = defaults.releaseDateSourceLabel, !source.isEmpty {
+                    loadedSources.append(source)
+                }
+            }
+
+            if result.slug != nil {
+                loadedSources.append("GitHub")
+            }
+
+            if !loadedSources.isEmpty {
+                let unique = Array(Set(loadedSources)).sorted().joined(separator: ", ")
+                statusMessage = "Loaded defaults from \(unique)."
+            } else if selectedContextSource != .auto {
+                statusMessage = "No defaults found for \(selectedContextSource.rawValue)."
+            }
         }
 
         switch selectedContextSource {
         case .auto:
             if defaults.sourceLabel.isEmpty || !isWorkspaceLabelAvailable(defaults.sourceLabel) {
-                activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: defaults.githubRepo == nil ? "Auto" : "GitHub")
+                activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: result.slug == nil ? "Auto" : "GitHub")
             } else {
                 activeWorkspaceSource = defaults.sourceLabel
             }
@@ -443,14 +712,7 @@ extension ContentView {
             activeWorkspaceSource = preferredAvailableWorkspaceSource(preferred: "GitHub")
         }
 
-        if !loadedSources.isEmpty {
-            let unique = Array(Set(loadedSources)).sorted().joined(separator: ", ")
-            statusMessage = "Loaded defaults from \(unique)."
-        } else if selectedContextSource != .auto {
-            statusMessage = "No defaults found for \(selectedContextSource.rawValue)."
-        }
-
-        refreshPreflightChecklist()
+        rebuildPreflightChecklist()
     }
 
     func isContextSourceAvailable(_ source: ProjectContextSource) -> Bool {
@@ -491,347 +753,113 @@ extension ContentView {
         return "Auto"
     }
 
-    func loadProjectDefaults(from repo: String) -> ProjectDefaults {
-        let xcodeDefaults = loadDefaultsFromXcodeProject(in: repo)
-        let vscodeOverrides = loadDefaultsFromVSCode(in: repo)
-        let githubRepo = loadGitRemoteInfo(in: repo).slug
-        switch selectedContextSource {
-        case .xcode:
-            var value = xcodeDefaults
-            value.githubRepo = githubRepo
-            value.sourceLabel = "Xcode"
-            if let date = loadReleaseDateFromChangelog(in: repo, preferredTag: value.releaseTag) {
-                value.releaseDate = date
-                value.releaseDateSourceLabel = "CHANGELOG"
-            } else if let date = loadReleaseDateFromGitTag(in: repo, preferredTag: value.releaseTag) {
-                value.releaseDate = date
-                value.releaseDateSourceLabel = "Git tag"
-            }
-            return value
-        case .vscode:
-            var value = vscodeOverrides
-            value.githubRepo = githubRepo
-            value.sourceLabel = "VS Code"
-            if value.releaseDate == nil || value.releaseDate?.isEmpty == true {
-                if let date = loadReleaseDateFromChangelog(in: repo, preferredTag: value.releaseTag) {
-                    value.releaseDate = date
-                    value.releaseDateSourceLabel = "CHANGELOG"
-                } else if let date = loadReleaseDateFromGitTag(in: repo, preferredTag: value.releaseTag) {
-                    value.releaseDate = date
-                    value.releaseDateSourceLabel = "Git tag"
-                }
-            } else {
-                value.releaseDateSourceLabel = "VS Code"
-            }
-            return value
-        case .github:
-            let tag = releaseTag.trimmingCharacters(in: .whitespacesAndNewlines)
-            let date = loadReleaseDateFromGitTag(in: repo, preferredTag: tag.isEmpty ? nil : tag)
-            return ProjectDefaults(
-                version: nil,
-                releaseTag: nil,
-                releaseDate: date,
-                zipPath: nil,
-                githubRepo: githubRepo,
-                sourceLabel: "GitHub",
-                releaseDateSourceLabel: date == nil ? nil : "Git tag"
-            )
-        case .auto:
-            let combinedVersion = vscodeOverrides.version ?? xcodeDefaults.version
-            let combinedTag = vscodeOverrides.releaseTag ?? xcodeDefaults.releaseTag ?? combinedVersion.map { "v\($0)" }
-            let combinedDate = vscodeOverrides.releaseDate
-                ?? loadReleaseDateFromChangelog(in: repo, preferredTag: combinedTag)
-                ?? loadReleaseDateFromGitTag(in: repo, preferredTag: combinedTag)
-            let combinedZip = vscodeOverrides.zipPath ?? xcodeDefaults.zipPath
-
-            return ProjectDefaults(
-                version: combinedVersion,
-                releaseTag: combinedTag,
-                releaseDate: combinedDate,
-                zipPath: combinedZip,
-                githubRepo: githubRepo,
-                sourceLabel: (vscodeOverrides.version != nil || vscodeOverrides.releaseTag != nil || vscodeOverrides.zipPath != nil) ? "VS Code" : "Xcode",
-                releaseDateSourceLabel: vscodeOverrides.releaseDate != nil ? "VS Code" : (combinedDate == nil ? nil : (loadReleaseDateFromChangelog(in: repo, preferredTag: combinedTag) != nil ? "CHANGELOG" : "Git tag"))
-            )
-        }
-    }
-
-    func loadDefaultsFromXcodeProject(in repo: String) -> ProjectDefaults {
-        guard let path = firstXcodeProjectFilePath(in: repo),
-              let content = try? String(contentsOfFile: path, encoding: .utf8) else {
-            return ProjectDefaults()
-        }
-
-        let version = firstMatch(in: content, pattern: #"MARKETING_VERSION\s*=\s*([^;]+);"#)
-            .map(cleanBuildSettingValue)
-        var product = firstMatch(in: content, pattern: #"PRODUCT_NAME\s*=\s*([^;]+);"#)
-            .map(cleanBuildSettingValue)
-        if let value = product, value.contains("$(") {
-            product = nil
-        }
-
-        let fallbackName = URL(fileURLWithPath: path).deletingLastPathComponent().deletingPathExtension().lastPathComponent
-        let appName = (product?.isEmpty == false ? product! : fallbackName)
-        let suggestedZip = appName
-            .replacingOccurrences(of: " ", with: ".")
-            .appending(".app.zip")
-
-        return ProjectDefaults(
-            version: version,
-            releaseTag: version.map { "v\($0)" },
-            zipPath: suggestedZip,
-            githubRepo: nil
-        )
-    }
-
-    func loadDefaultsFromVSCode(in repo: String) -> ProjectDefaults {
-        let candidates = [
-            "\(repo)/.vscode/release-assistant.json",
-            "\(repo)/.vscode/settings.json"
-        ]
-
-        for file in candidates {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-
-            let version = (json["releaseAssistant.version"] as? String)
-                ?? (json["version"] as? String)
-            let releaseTag = (json["releaseAssistant.releaseTag"] as? String)
-                ?? (json["releaseTag"] as? String)
-            let releaseDate = (json["releaseAssistant.releaseDate"] as? String)
-                ?? (json["releaseDate"] as? String)
-            let zipPath = (json["releaseAssistant.zipPath"] as? String)
-                ?? (json["zipPath"] as? String)
-
-            if version != nil || releaseTag != nil || releaseDate != nil || zipPath != nil {
-                return ProjectDefaults(version: version, releaseTag: releaseTag, releaseDate: releaseDate, zipPath: zipPath, githubRepo: nil, sourceLabel: "VS Code")
-            }
-        }
-
-        return ProjectDefaults()
-    }
-
-    func hasXcodeProject(in repo: String) -> Bool {
-        firstXcodeProjectFilePath(in: repo) != nil
-    }
-
-    func hasVSCodeProject(in repo: String) -> Bool {
-        firstVSCodeConfigPath(in: repo) != nil
-    }
-
-    func firstXcodeProjectFilePath(in repo: String) -> String? {
-        guard let enumerator = FileManager.default.enumerator(atPath: repo) else { return nil }
-        while let next = enumerator.nextObject() as? String {
-            if next.hasSuffix(".xcodeproj/project.pbxproj") {
-                return "\(repo)/\(next)"
-            }
-        }
-        return nil
-    }
-
-    func firstVSCodeConfigPath(in repo: String) -> String? {
-        let candidates = [
-            "\(repo)/.vscode/release-assistant.json",
-            "\(repo)/.vscode/settings.json"
-        ]
-        return candidates.first(where: { FileManager.default.fileExists(atPath: $0) })
-    }
-
-    func loadGitRemoteURL(in repo: String) -> String {
-        runCaptureProcess(
-            executable: "/usr/bin/git",
-            arguments: ["-C", repo, "remote", "get-url", "origin"]
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func loadReleaseDateFromChangelog(in repo: String, preferredTag: String?) -> String? {
-        let candidates = ["CHANGELOG.md", "Changelog.md", "changelog.md"]
-            .map { "\(repo)/\($0)" }
-        guard let file = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }),
-              let content = try? String(contentsOfFile: file, encoding: .utf8) else {
-            return nil
-        }
-
-        if let tag = preferredTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            let escapedTag = NSRegularExpression.escapedPattern(for: tag)
-            let tagPattern = #"(?im)^##\s*\[\#(escapedTag)\]\s*-\s*(\d{4}-\d{2}-\d{2})"#
-                .replacingOccurrences(of: "#(escapedTag)", with: escapedTag)
-            if let match = firstMatch(in: content, pattern: tagPattern) {
-                return match
-            }
-        }
-
-        return firstMatch(in: content, pattern: #"(?im)^##\s*(?:\[[^\]]+\]|[^\n-]+)\s*-\s*(\d{4}-\d{2}-\d{2})"#)
-    }
-
-    func loadReleaseDateFromGitTag(in repo: String, preferredTag: String?) -> String? {
-        func dateForTag(_ tag: String) -> String? {
-            // Resolve annotated tags to their target commit before reading the commit date.
-            let out = runCaptureProcess(
-                executable: "/usr/bin/git",
-                arguments: ["-C", repo, "log", "-1", "--format=%cs", "\(tag)^{}"]
-            )
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard out.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
-            return out
-        }
-
-        if let tag = preferredTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            if let hit = dateForTag(tag) { return hit }
-            if !tag.hasPrefix("v"), let hit = dateForTag("v\(tag)") { return hit }
-        }
-
-        let latestTag = runCaptureProcess(
-            executable: "/usr/bin/git",
-            arguments: ["-C", repo, "describe", "--tags", "--abbrev=0"]
-        )
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !latestTag.isEmpty else { return nil }
-        return dateForTag(latestTag)
-    }
-
-    func loadGitRemoteInfo(in repo: String) -> (host: String?, slug: String?) {
-        let raw = loadGitRemoteURL(in: repo)
-        guard !raw.isEmpty else { return (nil, nil) }
-
-        let patterns = [
-            #"^(?:https?://|ssh://git@)([^/:]+)[:/](.+?)(?:\.git)?$"#,
-            #"^git@([^:]+):(.+?)(?:\.git)?$"#
-        ]
-        let nsRaw = raw as NSString
-        let fullRange = NSRange(location: 0, length: nsRaw.length)
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            guard let match = regex.firstMatch(in: raw, options: [], range: fullRange), match.numberOfRanges >= 3 else { continue }
-            let host = nsRaw.substring(with: match.range(at: 1))
-            let slug = nsRaw.substring(with: match.range(at: 2))
-            if !host.isEmpty, !slug.isEmpty {
-                return (host, slug)
-            }
-        }
-        return (nil, nil)
-    }
-
-    func firstMatch(in text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let nsText = text as NSString
-        let range = NSRange(location: 0, length: nsText.length)
-        guard let match = regex.firstMatch(in: text, options: [], range: range), match.numberOfRanges > 1 else { return nil }
-        return nsText.substring(with: match.range(at: 1))
-    }
-
-    func cleanBuildSettingValue(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\"", with: "")
-    }
-
     func escapeForPerlDoubleQuotedReplacement(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "$", with: "\\$")
+            .replacingOccurrences(of: "@", with: "\\@")
+            .replacingOccurrences(of: "/", with: "\\/")
     }
 
-    func refreshPreflightChecklist() {
-        let trimmedRepo = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedRepo.isEmpty else {
+    // MARK: - Preflight checklist (pure, derived from the cached inspection)
+
+    func rebuildPreflightChecklist() {
+        let repo = trimmedRepoPath
+        guard !repo.isEmpty else {
             preflightChecklist = .init(items: [
                 .init(id: "repo", title: "Repository selected", detail: "Set a repo path before running release.", isGood: false)
             ])
             return
         }
-
-        let trimmedTag = normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let gitStatus = runCaptureProcess(
-            executable: "/usr/bin/git",
-            arguments: ["-C", trimmedRepo, "status", "--porcelain"]
-        )
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let isGitClean = gitStatus.isEmpty
-
-        let tagExists: Bool
-        if trimmedTag.isEmpty || trimmedTag == "v" {
-            tagExists = true
-        } else {
-            let existing = runCaptureProcess(
-                executable: "/usr/bin/git",
-                arguments: ["-C", trimmedRepo, "rev-parse", "-q", "--verify", "refs/tags/\(trimmedTag)"]
-            )
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            tagExists = !existing.isEmpty
+        guard inspection.repo == repo else {
+            preflightChecklist = .init(items: [
+                .init(id: "repo", title: "Reading repository", detail: "Checking git state, changelog and workflows...", isGood: false)
+            ])
+            return
+        }
+        guard inspection.isDirectory else {
+            preflightChecklist = .init(items: [
+                .init(id: "repo", title: "Repository folder", detail: "The path does not exist or is not a folder.", isGood: false)
+            ])
+            return
         }
 
-        let hasTagSection = hasChangelogSection(in: trimmedRepo, tag: trimmedTag)
+        let trimmedTag = normalizedReleaseTag().trimmingCharacters(in: .whitespacesAndNewlines)
+        let tagIsMissing = trimmedTag.isEmpty || trimmedTag == "v"
+        let tagExists = inspection.existingTags.contains(trimmedTag)
+        let hasTagSection = RepoInspector.hasChangelogSection(in: inspection.changelog, tag: trimmedTag)
         let enterprise = isGitHubEnterpriseEnvironment()
-        let missingWorkflows = missingRequiredWorkflowFiles(
-            in: trimmedRepo,
-            effectiveDryRun: dryRunOnly,
-            triggerNotarized: triggerNotarized,
-            useGitHubHostedNotarized: useGitHubHostedNotarized,
-            enterpriseEnvironment: enterprise
-        )
+        let isRemote = releaseExecutionMode == .githubRemote
+        let missingWorkflows = isRemote
+            ? []
+            : missingRequiredWorkflowFiles(
+                effectiveDryRun: dryRunOnly,
+                triggerNotarized: triggerNotarized,
+                useGitHubHostedNotarized: useGitHubHostedNotarized,
+                enterpriseEnvironment: enterprise
+            )
+        let remotePlan = inspection.remotePlan
+
+        let gitDetail: String
+        if !inspection.isGitRepo {
+            gitDetail = "The selected folder is not a Git repository."
+        } else if inspection.isGitClean {
+            gitDetail = "No unstaged or uncommitted changes."
+        } else {
+            gitDetail = "Working tree has changes. Commit/stash before full release."
+        }
+
+        let tagDetail: String
+        if tagIsMissing {
+            tagDetail = "Set a valid release tag first."
+        } else if tagExists {
+            tagDetail = "Tag \(trimmedTag) already exists."
+        } else {
+            tagDetail = "Tag \(trimmedTag) is available."
+        }
+
+        let workflowDetail: String
+        if isRemote {
+            workflowDetail = remotePlan.map { "Dispatch workflow ready: \($0.fileName)." } ?? "Missing workflow_dispatch release workflow."
+        } else if missingWorkflows.isEmpty {
+            workflowDetail = dryRunOnly ? "Dry-run mode: workflow files optional." : "Required workflow files are present."
+        } else {
+            workflowDetail = "Missing: \(missingWorkflows.joined(separator: ", "))"
+        }
 
         preflightChecklist = .init(items: [
             .init(
                 id: "clean_git",
                 title: "Clean git tree",
-                detail: isGitClean ? "No unstaged or uncommitted changes." : "Working tree has changes. Commit/stash before full release.",
-                isGood: isGitClean
+                detail: gitDetail,
+                isGood: inspection.isGitRepo && inspection.isGitClean
             ),
             .init(
                 id: "tag_absent",
                 title: "Tag absent",
-                detail: (trimmedTag.isEmpty || trimmedTag == "v")
-                    ? "Set a valid release tag first."
-                    : (tagExists ? "Tag \(trimmedTag) already exists." : "Tag \(trimmedTag) is available."),
-                isGood: !(trimmedTag.isEmpty || trimmedTag == "v") && !tagExists
+                detail: tagDetail,
+                isGood: inspection.isGitRepo && !tagIsMissing && !tagExists
             ),
             .init(
                 id: "changelog_entry",
                 title: "CHANGELOG entry",
                 detail: hasTagSection
                     ? "Found a changelog section for \(trimmedTag)."
-                    : "Missing CHANGELOG section for \(trimmedTag).",
+                    : "Missing CHANGELOG section for \(tagIsMissing ? "the release tag" : trimmedTag).",
                 isGood: hasTagSection
             ),
             .init(
                 id: "workflow_files",
-                title: "Workflow files",
-                detail: missingWorkflows.isEmpty
-                    ? (dryRunOnly ? "Dry-run mode: workflow files optional." : "Required workflow files are present.")
-                    : "Missing: \(missingWorkflows.joined(separator: ", "))",
-                isGood: missingWorkflows.isEmpty
+                title: isRemote ? "Remote workflow" : "Workflow files",
+                detail: workflowDetail,
+                isGood: isRemote ? remotePlan != nil : missingWorkflows.isEmpty
             )
         ])
     }
 
-    func hasChangelogSection(in repo: String, tag: String) -> Bool {
-        let candidates = ["CHANGELOG.md", "Changelog.md", "changelog.md"]
-            .map { "\(repo)/\($0)" }
-        guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }),
-              let content = try? String(contentsOfFile: path, encoding: .utf8) else {
-            return false
-        }
-        let trimmedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTag.isEmpty, trimmedTag != "v" else { return false }
-
-        var patterns: [String] = []
-        let escapedTag = NSRegularExpression.escapedPattern(for: trimmedTag)
-        patterns.append(#"(?im)^##\s*(?:\[\s*#(tag)\s*\]|#(tag))\s*-\s*(\d{4}-\d{2}-\d{2})\b"#.replacingOccurrences(of: "#(tag)", with: escapedTag))
-        if trimmedTag.hasPrefix("v"), trimmedTag.count > 1 {
-            let noV = String(trimmedTag.dropFirst())
-            let escapedNoV = NSRegularExpression.escapedPattern(for: noV)
-            patterns.append(#"(?im)^##\s*(?:\[\s*#(tag)\s*\]|#(tag))\s*-\s*(\d{4}-\d{2}-\d{2})\b"#.replacingOccurrences(of: "#(tag)", with: escapedNoV))
-        }
-
-        return patterns.contains { pattern in
-            content.range(of: pattern, options: .regularExpression) != nil
-        }
-    }
-
     func contextDiagnosticsText() -> String {
-        let repo = repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repo = trimmedRepoPath
         let xcodeHit = detectedXcodeProjectPath.isEmpty ? "none" : detectedXcodeProjectPath
         let vscodeHit = detectedVSCodeConfigPath.isEmpty ? "none" : detectedVSCodeConfigPath
         let remoteValue = detectedGitRemoteURL.isEmpty ? "none" : detectedGitRemoteURL
@@ -861,47 +889,10 @@ extension ContentView {
         """
     }
 
-    func runCaptureProcess(executable: String, arguments: [String], workingDirectory: String? = nil) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let workingDirectory, !workingDirectory.isEmpty {
-            process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
-        }
+    // MARK: - Running commands
 
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
-        } catch {
-            return ""
-        }
-    }
-
-    func runProcessStatus(executable: String, arguments: [String], workingDirectory: String? = nil) -> Int32? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let workingDirectory, !workingDirectory.isEmpty {
-            process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
-        }
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus
-        } catch {
-            return nil
-        }
-    }
-
-    func runProcessCommand(executable: String, arguments: [String], workingDirectory: String) {
+    func runProcessCommand(executable: String, arguments: [String], workingDirectory: String, successMessage: String? = nil) {
+        guard !isRunning else { return }
         isRunning = true
         output = releaseAuditHeader(for: displayCommand(executable: executable, arguments: arguments, workingDirectory: workingDirectory))
         statusMessage = "Running command..."
@@ -920,51 +911,94 @@ extension ContentView {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+        process.environment = ReleaseShell.environment()
 
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
 
-        pipe.fileHandleForReading.readabilityHandler = { handle in
+        // Output is collected off the main thread and appended in batches, so chatty scripts do not stall the UI.
+        let buffer = ProcessOutputBuffer()
+        let readHandle = pipe.fileHandleForReading
+        readHandle.readabilityHandler = { handle in
             let data = handle.availableData
-            if data.isEmpty { return }
-            if let text = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async {
-                    appendOutputChunk(text)
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            if buffer.append(data) {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    appendOutputChunk(buffer.drain())
                 }
             }
         }
 
-        process.terminationHandler = { process in
-            DispatchQueue.main.async {
-                isRunning = false
-                let succeeded = process.terminationStatus == 0
-                lastRunSucceeded = succeeded
-                statusMessage = succeeded ? "Command completed successfully." : "Command failed with exit code \(process.terminationStatus)."
-                workflowProgress = succeeded ? 1.0 : max(workflowProgress, 0.92)
-                workflowStage = succeeded ? "Completed successfully." : "Failed."
-                if succeeded {
-                    if aiMonitorEnabled {
-                        aiStatus = "No critical issues detected."
-                    }
-                } else if aiMonitorEnabled {
-                    Task {
-                        await analyzeOutputWithAI(
-                            trigger: "Command finished with failure. Diagnose root cause and provide next steps.",
-                            final: true
-                        )
-                    }
-                }
+        process.terminationHandler = { finished in
+            let status = finished.terminationStatus
+            let wasStopped = finished.terminationReason == .uncaughtSignal
+            Task { @MainActor in
+                // Give the pipe a moment to deliver the last lines before closing the run.
+                try? await Task.sleep(for: .milliseconds(150))
+                readHandle.readabilityHandler = nil
+                appendOutputChunk(buffer.drain(final: true))
+                finishCommand(status: status, wasStopped: wasStopped, successMessage: successMessage)
             }
         }
 
         do {
             try process.run()
+            runningProcess = process
         } catch {
+            readHandle.readabilityHandler = nil
             isRunning = false
+            runningProcess = nil
+            lastRunSucceeded = false
+            workflowProgress = 0
+            workflowStage = "Failed to start."
+            statusMessage = "Command could not be started."
             alertMessage = "Failed to run command: \(error.localizedDescription)"
             showAlert = true
         }
+    }
+
+    func finishCommand(status: Int32, wasStopped: Bool, successMessage: String?) {
+        isRunning = false
+        runningProcess = nil
+        let succeeded = status == 0 && !wasStopped
+        lastRunSucceeded = succeeded
+        if wasStopped {
+            statusMessage = "Command stopped."
+            workflowStage = "Stopped."
+            aiStatus = aiMonitorEnabled ? "Run stopped." : aiStatus
+        } else if succeeded {
+            statusMessage = successMessage ?? "Command completed successfully."
+            workflowProgress = 1.0
+            workflowStage = "Completed successfully."
+            if aiMonitorEnabled {
+                aiStatus = "No critical issues detected."
+            }
+        } else {
+            statusMessage = "Command failed with exit code \(status)."
+            workflowProgress = max(workflowProgress, 0.92)
+            workflowStage = "Failed."
+            if aiMonitorEnabled {
+                Task {
+                    await analyzeOutputWithAI(
+                        trigger: "Command finished with failure. Diagnose root cause and provide next steps.",
+                        final: true
+                    )
+                }
+            }
+        }
+        // Commands change git state, workflow files and sign-in status.
+        reloadProject(applyDefaults: false, force: false)
+    }
+
+    func stopRunningCommand() {
+        guard isRunning, let process = runningProcess, process.isRunning else { return }
+        statusMessage = "Stopping..."
+        process.terminate()
     }
 
     func displayCommand(executable: String, arguments: [String], workingDirectory: String) -> String {
@@ -977,32 +1011,14 @@ extension ContentView {
         return "'\(escaped)'"
     }
 
-    func loadGitHubRepoVisibility(slug: String?, host: String?) -> String? {
-        guard let slug, !slug.isEmpty else { return nil }
-        let h = (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let out: String
-        if h.isEmpty || h.lowercased() == "github.com" {
-            out = runCaptureProcess(
-                executable: "/usr/bin/env",
-                arguments: ["gh", "repo", "view", slug, "--json", "visibility", "--jq", ".visibility"]
-            )
-        } else {
-            out = runCaptureProcess(
-                executable: "/usr/bin/env",
-                arguments: ["gh", "repo", "view", slug, "--hostname", h, "--json", "visibility", "--jq", ".visibility"]
-            )
-        }
-        let trimmedOut = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = trimmedOut.lowercased()
-        return ["public", "private", "internal"].contains(normalized) ? normalized : nil
-    }
-
     func releaseAuditHeader(for command: String) -> String {
         let ts = ISO8601DateFormatter().string(from: Date())
-        let mode = command.contains("--dry-run") ? "dry-run" : "full-release"
+        let mode = command.contains("--dry-run") || command.contains("dry_run=true") || command.contains("dry-run=true") ? "dry-run" : "full-release"
         let host = detectedGitHubHost.isEmpty ? "unknown" : detectedGitHubHost
         let publisher: String
-        if !triggerNotarized {
+        if releaseExecutionMode == .githubRemote {
+            publisher = "github-remote-workflow"
+        } else if !triggerNotarized {
             publisher = "notarization-disabled"
         } else if useGitHubHostedNotarized {
             publisher = "github-hosted"
@@ -1027,8 +1043,13 @@ extension ContentView {
     }
 
     func appendOutputChunk(_ text: String) {
+        guard !text.isEmpty else { return }
         output += text
-        outputScrollID += 1
+        // Keep the console responsive on very long runs: only the most recent output stays on screen.
+        let limit = 200_000
+        if output.utf8.count > limit {
+            output = "[earlier output trimmed]\n" + String(output.suffix(limit * 3 / 4))
+        }
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = String(rawLine)
@@ -1093,6 +1114,8 @@ extension ContentView {
         workflowStage = label
     }
 
+    // MARK: - AI assistant
+
     func localFallbackAdvice(for excerpt: String) -> String {
         let lower = excerpt.lowercased()
         if lower.contains("unknown argument: --notarized") {
@@ -1118,55 +1141,45 @@ extension ContentView {
         let excerpt = String(output.suffix(10000))
         guard !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
-        await MainActor.run {
-            isAIAnalyzing = true
-            aiStatus = final ? "Analyzing failure..." : "Monitoring and analyzing..."
-        }
+        isAIAnalyzing = true
+        aiStatus = final ? "Analyzing failure..." : "Monitoring and analyzing..."
 
 #if canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
-            let model = SystemLanguageModel.default
-            if model.availability == .available {
-                do {
-                    let prompt = """
-                    You are a release engineering assistant.
-                    \(trigger)
+        let model = SystemLanguageModel.default
+        if model.availability == .available {
+            do {
+                let prompt = """
+                You are a release engineering assistant.
+                \(trigger)
 
-                    Analyze this shell/workflow log excerpt and return:
-                    1) Root cause (1 sentence)
-                    2) Exact next command(s) to run
-                    3) Files/workflows likely involved
-                    4) One safe retry sequence
+                Analyze this shell/workflow log excerpt and return:
+                1) Root cause (1 sentence)
+                2) Exact next command(s) to run
+                3) Files/workflows likely involved
+                4) One safe retry sequence
 
-                    Keep it concise and actionable.
+                Keep it concise and actionable.
 
-                    Log excerpt:
-                    \(excerpt)
-                    """
-                    let response = try await LanguageModelSession().respond(to: prompt)
-                    let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                    await MainActor.run {
-                        aiAdvice = text.isEmpty ? localFallbackAdvice(for: excerpt) : text
-                        aiStatus = final ? "Failure analyzed." : "Potential issue analyzed."
-                        isAIAnalyzing = false
-                    }
-                    return
-                } catch {
-                    await MainActor.run {
-                        aiAdvice = "AI analysis failed (\(error.localizedDescription)). " + localFallbackAdvice(for: excerpt)
-                        aiStatus = "AI unavailable; used local fallback."
-                        isAIAnalyzing = false
-                    }
-                    return
-                }
+                Log excerpt:
+                \(excerpt)
+                """
+                let response = try await LanguageModelSession().respond(to: prompt)
+                let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                aiAdvice = text.isEmpty ? localFallbackAdvice(for: excerpt) : text
+                aiStatus = final ? "Failure analyzed." : "Potential issue analyzed."
+                isAIAnalyzing = false
+                return
+            } catch {
+                aiAdvice = "AI analysis failed (\(error.localizedDescription)). " + localFallbackAdvice(for: excerpt)
+                aiStatus = "AI unavailable; used local fallback."
+                isAIAnalyzing = false
+                return
             }
         }
 #endif
 
-        await MainActor.run {
-            aiAdvice = localFallbackAdvice(for: excerpt)
-            aiStatus = "AI model unavailable; used local fallback."
-            isAIAnalyzing = false
-        }
+        aiAdvice = localFallbackAdvice(for: excerpt)
+        aiStatus = "AI model unavailable; used local fallback."
+        isAIAnalyzing = false
     }
 }

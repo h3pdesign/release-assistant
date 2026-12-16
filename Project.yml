@@ -2,11 +2,11 @@ name: "Release Assistant"
 options:
   bundleIdPrefix: h3p
   deploymentTarget:
-    macOS: "15.0"
+    macOS: "26.0"
 settings:
   base:
     MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "12"
+    CURRENT_PROJECT_VERSION: "28"
     DEVELOPMENT_TEAM: "CS727NF72U"
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"

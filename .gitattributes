@@ -1,0 +1,5 @@
+# Shell scripts and workflows must keep LF endings even when core.autocrlf is enabled.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.pbxproj text eol=lf

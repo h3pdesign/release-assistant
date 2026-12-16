@@ -1,0 +1,166 @@
+name: Release (notarized)
+
+# Dispatched by Release Assistant ("GitHub remote workflow" runner) or by scripts/release_all.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag, for example v1.2.3"
+        required: true
+        type: string
+      release_date:
+        description: "Release date (YYYY-MM-DD). Informational; defaults to today."
+        required: false
+        type: string
+      dry_run:
+        description: "Build and package only. Does not sign with Developer ID, notarize or publish."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: ${{ inputs.dry_run && 'Dry-run' || 'Publish' }} ${{ inputs.release_tag }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      RELEASE_DATE: ${{ inputs.release_date }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Invalid release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          if [[ -n "$RELEASE_DATE" && ! "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Release date must use YYYY-MM-DD"
+            exit 1
+          fi
+
+      # A dry-run validates the selected branch; a real release always builds the tagged commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.ref || format('refs/tags/{0}', inputs.release_tag) }}
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Preflight
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            scripts/ci/release_preflight.sh "$RELEASE_TAG" --allow-existing-tag
+          else
+            git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null || { echo "::error::Tag $RELEASE_TAG does not exist"; exit 1; }
+            scripts/ci/release_preflight.sh "$RELEASE_TAG" --allow-existing-tag
+          fi
+
+      - name: Package (dry-run, ad-hoc signed)
+        if: ${{ inputs.dry_run }}
+        run: scripts/package_release.sh
+
+      - name: Check signing secrets
+        if: ${{ !inputs.dry_run }}
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          missing=0
+          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Import Developer ID certificate
+        if: ${{ !inputs.dry_run }}
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The certificate does not contain a Developer ID Application identity"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Package, sign and notarize
+        if: ${{ !inputs.dry_run }}
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
+          scripts/package_release.sh
+          rm -f "$NOTARY_KEY_PATH"
+
+      - name: Summary
+        run: |
+          {
+            echo "### ${RELEASE_TAG} ($([ "$DRY_RUN" = "true" ] && echo dry-run || echo release))"
+            echo ""
+            echo "- Date: ${RELEASE_DATE:-$(date -u +%Y-%m-%d)}"
+            echo "- SHA256: \`$(cut -d ' ' -f 1 dist/Release.Assistant.app.zip.sha256)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assistant-${{ inputs.release_tag }}${{ inputs.dry_run && '-dry-run' || '' }}
+          path: dist/
+          retention-days: 14
+
+      - name: Publish GitHub release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/extract_changelog_section.sh "$RELEASE_TAG" > "$RUNNER_TEMP/notes.md"
+          gh release create "$RELEASE_TAG" \
+            dist/Release.Assistant.app.zip \
+            dist/Release.Assistant.app.zip.sha256 \
+            --title "Release Assistant $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag
+
+      - name: Remove signing keychain
+        if: ${{ always() && !inputs.dry_run }}
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+
+  homebrew-tap:
+    name: Homebrew tap
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    uses: ./.github/workflows/update-homebrew-tap.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

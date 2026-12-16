@@ -1,0 +1,79 @@
+name: Update Homebrew tap
+
+# Writes Casks/release-assistant.rb in the tap for a published release.
+# Called by the release workflow, and can be run by hand to repair the tap.
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published release tag, for example v1.2.3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAP_REPOSITORY: h3pdesign/homebrew-tap
+  CASK_PATH: Casks/release-assistant.rb
+
+jobs:
+  update-tap:
+    name: Update cask for ${{ inputs.release_tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Check tap token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::error::Missing repository secret HOMEBREW_TAP_TOKEN (token with contents write access to $TAP_REPOSITORY)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Read SHA256 from the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --pattern "Release.Assistant.app.zip" --dir "$RUNNER_TEMP/release"
+          SHA256="$(shasum -a 256 "$RUNNER_TEMP/release/Release.Assistant.app.zip" | cut -d ' ' -f 1)"
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TAP_REPOSITORY }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Write cask
+        run: |
+          mkdir -p "tap/$(dirname "$CASK_PATH")"
+          scripts/render_cask.sh "$RELEASE_TAG" "$SHA256" > "tap/$CASK_PATH"
+          ruby -c "tap/$CASK_PATH"
+          cat "tap/$CASK_PATH"
+
+      - name: Commit and push
+        working-directory: tap
+        run: |
+          git add "$CASK_PATH"
+          if git diff --cached --quiet; then
+            echo "Cask already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "release-assistant ${RELEASE_TAG#v}"
+          git push

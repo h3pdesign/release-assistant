@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 63;
+	objectVersion = 100;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -11,6 +11,7 @@
 		24686BC2320DF84BE2905980 /* ContentView+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CB5AA0596A449D2F50FFE6A /* ContentView+Extensions.swift */; };
 		587B49ED088E1FCF5564CD77 /* ContentView+Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8BF7A78FAB663D64182596F /* ContentView+Views.swift */; };
 		71AE9795A61AD30CDE18A0C1 /* ContentView+Logic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C26B03C94CA350CB733EEB /* ContentView+Logic.swift */; };
+		A6C81A24E18A4BEEB37E99A1 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = A6C81A24E18A4BEEB37E99A2 /* README.md */; };
 		B3F4E244C1C81094C6145BDF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 807F2102BBF47102558C5BDC /* Assets.xcassets */; };
 		C18428502B666FDD576CE081 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD5C62421F0ED277FD15B58 /* ContentView.swift */; };
 /* End PBXBuildFile section */
@@ -22,6 +23,7 @@
 		807F2102BBF47102558C5BDC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		93B4656C2F3B5A82073B288E /* Release Assistant.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Release Assistant.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		99C26B03C94CA350CB733EEB /* ContentView+Logic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ContentView+Logic.swift"; sourceTree = "<group>"; };
+		A6C81A24E18A4BEEB37E99A2 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = SOURCE_ROOT; };
 		C8BF7A78FAB663D64182596F /* ContentView+Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ContentView+Views.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -51,6 +53,7 @@
 			children = (
 				77636464283E1264C378A723 /* Release Assistant */,
 				3F724B6228B1F55FD7CCBD84 /* Resources */,
+				A6C81A24E18A4BEEB37E99A2 /* README.md */,
 				E152A40F77A520FB0ACDD673 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -75,11 +78,7 @@
 			);
 			buildRules = (
 			);
-			dependencies = (
-			);
 			name = ReleaseAssistant;
-			packageProductDependencies = (
-			);
 			productName = ReleaseAssistant;
 			productReference = 93B4656C2F3B5A82073B288E /* Release Assistant.app */;
 			productType = "com.apple.product-type.application";
@@ -91,7 +90,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					AFA55B63C2A371B48BC0E1D1 = {
 						ProvisioningStyle = Automatic;
@@ -99,7 +98,6 @@
 				};
 			};
 			buildConfigurationList = B4113BEB645F531AE9723CDF /* Build configuration list for PBXProject "Release Assistant" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -108,6 +106,7 @@
 			);
 			mainGroup = 998E2B551B139FA5185B54F6;
 			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 100;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -119,18 +118,16 @@
 /* Begin PBXResourcesBuildPhase section */
 		91343EA502E0FE3F803B98FC /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
 			files = (
 				B3F4E244C1C81094C6145BDF /* Assets.xcassets in Resources */,
+				A6C81A24E18A4BEEB37E99A1 /* README.md in Resources */,
 			);
-			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		C17E93991EC964E28951E932 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
 			files = (
 				24686BC2320DF84BE2905980 /* ContentView+Extensions.swift in Sources */,
 				71AE9795A61AD30CDE18A0C1 /* ContentView+Logic.swift in Sources */,
@@ -138,12 +135,11 @@
 				C18428502B666FDD576CE081 /* ContentView.swift in Sources */,
 				0002FB631ACBB040140BC9B3 /* ReleaseAssistantApp.swift in Sources */,
 			);
-			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		15B5157396DACA09E4F7F60D /* Debug */ = {
+		15B5157396DACA09E4F7F60D /* Debug configuration for PBXProject "Release Assistant" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -179,10 +175,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 12;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = CS727NF72U;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -197,20 +195,21 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
 		};
-		5428EC0BE6CA1E72B63A7B16 /* Release */ = {
+		5428EC0BE6CA1E72B63A7B16 /* Release configuration for PBXProject "Release Assistant" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -246,10 +245,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 12;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = CS727NF72U;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -258,26 +259,28 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
 		};
-		83D9CDEEA7646118B1D155D3 /* Debug */ = {
+		83D9CDEEA7646118B1D155D3 /* Debug configuration for PBXNativeTarget "ReleaseAssistant" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Resources/ReleaseAssistant.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 28;
+				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = CS727NF72U;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Resources/Info.plist;
@@ -294,14 +297,15 @@
 			};
 			name = Debug;
 		};
-		E75C6FF0D06D13D3CB74AA6A /* Release */ = {
+		E75C6FF0D06D13D3CB74AA6A /* Release configuration for PBXNativeTarget "ReleaseAssistant" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Resources/ReleaseAssistant.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 28;
+				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = CS727NF72U;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Resources/Info.plist;
@@ -324,19 +328,17 @@
 		A0EA6269B459CDE8A5EBF6B9 /* Build configuration list for PBXNativeTarget "ReleaseAssistant" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				83D9CDEEA7646118B1D155D3 /* Debug */,
-				E75C6FF0D06D13D3CB74AA6A /* Release */,
+				83D9CDEEA7646118B1D155D3 /* Debug configuration for PBXNativeTarget "ReleaseAssistant" */,
+				E75C6FF0D06D13D3CB74AA6A /* Release configuration for PBXNativeTarget "ReleaseAssistant" */,
 			);
-			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
 		B4113BEB645F531AE9723CDF /* Build configuration list for PBXProject "Release Assistant" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				15B5157396DACA09E4F7F60D /* Debug */,
-				5428EC0BE6CA1E72B63A7B16 /* Release */,
+				15B5157396DACA09E4F7F60D /* Debug configuration for PBXProject "Release Assistant" */,
+				5428EC0BE6CA1E72B63A7B16 /* Release configuration for PBXProject "Release Assistant" */,
 			);
-			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */

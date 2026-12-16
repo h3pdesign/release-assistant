@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 #if os(macOS)
 import AppKit
 #endif
@@ -6,12 +7,35 @@ import AppKit
 import FoundationModels
 #endif
 
+/// Actions the menu bar commands can trigger on the focused window.
+struct ReleaseCommandActions {
+    var runDryRun: @MainActor () -> Void
+    var runRelease: @MainActor () -> Void
+    var stop: @MainActor () -> Void
+    var refresh: @MainActor () -> Void
+    var chooseRepository: @MainActor () -> Void
+    var openHelp: @MainActor () -> Void
+    var canRunRelease: Bool
+    var isRunning: Bool
+}
+
+extension FocusedValues {
+    @Entry var releaseActions: ReleaseCommandActions?
+}
+
 struct ContentView: View {
-    enum ProjectContextSource: String, CaseIterable, Identifiable {
+    enum ProjectContextSource: String, CaseIterable, Identifiable, Sendable {
         case auto = "Auto"
         case xcode = "Xcode"
         case vscode = "VS Code"
         case github = "GitHub"
+
+        var id: String { rawValue }
+    }
+
+    enum ReleaseExecutionMode: String, CaseIterable, Identifiable {
+        case localScripts = "Local scripts"
+        case githubRemote = "GitHub remote workflow"
 
         var id: String { rawValue }
     }
@@ -36,18 +60,21 @@ struct ContentView: View {
         }
     }
 
-    @State var version: String = "0.4.10"
-    @State var releaseTag: String = "v0.4.10"
+    @State var version: String = ""
+    @State var releaseTag: String = ""
     @State var releaseDate: String = ""
     @State var sha256: String = ""
     @State var notes: String = ""
     @AppStorage("lastRepoPath") var repoPath: String = ""
-    @State var zipPath: String = "Neon.Vision.Editor.app.zip"
+    @State var zipPath: String = ""
+    @State var productName: String = ""
     @State var useGitHubHostedNotarized: Bool = false
     @State var triggerNotarized: Bool = true
     @State var dryRunOnly: Bool = false
+    @State var releaseExecutionMode: ReleaseExecutionMode = .localScripts
 
     @State var isRunning: Bool = false
+    @State var runningProcess: Process?
     @State var output: String = ""
     @State var statusMessage: String = ""
     @State var lastRunSucceeded: Bool?
@@ -56,7 +83,6 @@ struct ContentView: View {
     @State var projectOptions: [ProjectOption] = []
     @State var selectedProjectPath: String = ""
     @State var showAdvancedActions: Bool = false
-    @State var outputScrollID: Int = 0
     @State var workflowProgress: Double = 0.0
     @State var workflowStage: String = "Idle"
     @State var aiMonitorEnabled: Bool = true
@@ -67,6 +93,7 @@ struct ContentView: View {
     @State var detectedGitHubRepo: String = ""
     @State var detectedGitHubHost: String = ""
     @State var detectedRepoVisibility: String = ""
+    @State var githubConnectionStatus: String = "Not checked"
     @State var hasXcodeWorkspace: Bool = false
     @State var hasVSCodeWorkspace: Bool = false
     @State var hasGitHubWorkspace: Bool = false
@@ -75,155 +102,92 @@ struct ContentView: View {
     @State var detectedGitRemoteURL: String = ""
     @State var preflightChecklist: PreflightChecklist = .init()
     @State var activeWorkspaceSource: String = "Auto"
-    @State var isApplyingProjectDefaults: Bool = false
     @State var selectedContextSource: ProjectContextSource = .auto
-    @State private var currentWindowWidth: CGFloat = 1500
-    @Environment(\.colorScheme) var scheme
+    @State var currentWindowWidth: CGFloat = 1280
 
-    struct CardLayoutStyle {
-        let verticalPadding: CGFloat
-        let horizontalPadding: CGFloat
-        let cornerRadius: CGFloat
-        let strokeOpacityLight: CGFloat
-        let strokeOpacityDark: CGFloat
-    }
+    /// Last background read of the selected repository. All checks are derived from it without touching disk.
+    @State var inspection = RepoInspection()
+    @State var inspectionTask: Task<Void, Never>?
+    @State var isInspecting: Bool = false
 
     enum UI {
-        static let space8: CGFloat = 8
-        static let space9: CGFloat = 9
-        static let space10: CGFloat = 10
-        static let space12: CGFloat = 12
-        static let space14: CGFloat = 14
-        static let space16: CGFloat = 16
-        static let labelWidth: CGFloat = 110
-        static let fieldHeight: CGFloat = 36
-        static let cardHeaderHeight: CGFloat = 18
-        static let disclosureLabelHeight: CGFloat = 20
-        static let fieldRadius: CGFloat = 12
-        static let cardRadius: CGFloat = 14
-        static let contentMinWidth: CGFloat = 1460
-        static let contentIdealWidth: CGFloat = 1600
-        static let contentMinHeight: CGFloat = 940
-        static let contentIdealHeight: CGFloat = 1020
-        static let releaseContextScrollableHeight: CGFloat = 260
-        static let outputHeight: CGFloat = 180
-        static let topRowCardMinHeight: CGFloat = 220
-        static let middleRowCardMinHeight: CGFloat = 330
-        static let notesRowCardMinHeight: CGFloat = 120
-        static let columnLeftWidth: CGFloat = 420
-        static let columnMiddleWidth: CGFloat = 420
-        static let columnRightWidth: CGFloat = 500
+        static let spacing: CGFloat = 16
+        static let cardSpacing: CGFloat = 12
+        static let insetRadius: CGFloat = 10
+        static let contentMaxWidth: CGFloat = 1680
+        static let windowMinWidth: CGFloat = 760
+        static let windowMinHeight: CGFloat = 560
+        static let consoleHeight: CGFloat = 300
+        static let notesMinHeight: CGFloat = 150
     }
 
-    enum Typography {
-        static let headerTitle = Font.system(size: 30, weight: .bold, design: .rounded)
-        static let headerSubtitle = Font.system(size: 14, weight: .medium, design: .rounded)
-        static let sectionTitle = Font.system(size: 12, weight: .semibold, design: .rounded)
-        static let fieldLabel = Font.system(size: 12, weight: .semibold, design: .rounded)
-        static let body = Font.system(size: 13, weight: .regular, design: .default)
-        static let button = Font.system(size: 12, weight: .semibold, design: .rounded)
-        static let status = Font.system(size: 12, weight: .semibold, design: .rounded)
-        static let mono = Font.system(size: 12, weight: .regular, design: .monospaced)
-        static let monoLarge = Font.system(size: 13, weight: .regular, design: .monospaced)
+    var columnCount: Int {
+        if currentWindowWidth >= 1180 { return 3 }
+        if currentWindowWidth >= 800 { return 2 }
+        return 1
     }
 
-    var isCompactLayout: Bool { currentWindowWidth < 1500 }
-    var contentPadding: CGFloat { isCompactLayout ? 22 : 30 }
-    var stackSpacing: CGFloat { isCompactLayout ? 12 : UI.space16 }
-    var rowSpacing: CGFloat { isCompactLayout ? 12 : UI.space16 }
-    var notesMinHeightValue: CGFloat { isCompactLayout ? 140 : 180 }
-    var notesMaxHeightValue: CGFloat { isCompactLayout ? 140 : 160 }
-    var outputHeightValue: CGFloat { isCompactLayout ? 154 : UI.outputHeight }
-    var releaseContextScrollableHeightValue: CGFloat { isCompactLayout ? 200 : UI.releaseContextScrollableHeight }
-    var topRowCardHeightValue: CGFloat { UI.topRowCardMinHeight }
-    var layoutMinimumWidth: CGFloat {
-        let spacingTotal = rowSpacing * 2
-        let contentPaddingTotal = contentPadding * 2
-        return contentPaddingTotal + spacingTotal + (UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth)
+    var trimmedRepoPath: String {
+        repoPath.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    var availableGridWidth: CGFloat {
-        max(currentWindowWidth - (contentPadding * 2), layoutMinimumWidth - (contentPadding * 2))
+
+    var githubCommandWorkingDirectory: String {
+        let path = trimmedRepoPath
+        return FileManager.default.fileExists(atPath: path)
+            ? path
+            : FileManager.default.homeDirectoryForCurrentUser.path
     }
-    var adaptiveColumnWidths: (left: CGFloat, middle: CGFloat, right: CGFloat) {
-        let spacingTotal = rowSpacing * 2
-        let total = max(availableGridWidth - spacingTotal, UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth)
-        let baseTotal = UI.columnLeftWidth + UI.columnMiddleWidth + UI.columnRightWidth
-        let scale = total / baseTotal
-        return (
-            left: max(360, UI.columnLeftWidth * scale),
-            middle: max(360, UI.columnMiddleWidth * scale),
-            right: max(420, UI.columnRightWidth * scale)
-        )
-    }
-    var cardStyle: CardLayoutStyle {
-        CardLayoutStyle(
-            verticalPadding: isCompactLayout ? UI.space12 : UI.space14,
-            horizontalPadding: isCompactLayout ? UI.space12 : UI.space14,
-            cornerRadius: UI.cardRadius,
-            strokeOpacityLight: 0.46,
-            strokeOpacityDark: 0.24
+
+    var commandActions: ReleaseCommandActions {
+        ReleaseCommandActions(
+            runDryRun: { runReleasePipeline(dryRunOverride: true) },
+            runRelease: { runReleasePipeline(dryRunOverride: nil) },
+            stop: { stopRunningCommand() },
+            refresh: { refreshProject() },
+            chooseRepository: { chooseRepoPath() },
+            openHelp: { openHelpDocumentation() },
+            canRunRelease: preflightChecklist.isReady && !isRunning,
+            isRunning: isRunning
         )
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Rectangle()
-                    .fill(scheme == .dark ? .ultraThinMaterial : .thinMaterial)
-                    .ignoresSafeArea()
-
-                VStack(alignment: .leading, spacing: stackSpacing) {
-                    header
-                    statusBanner
-                    mainGrid
+        rootContent
+            .frame(minWidth: UI.windowMinWidth, minHeight: UI.windowMinHeight)
+            .focusedSceneValue(\.releaseActions, commandActions)
+            .alert("Release Assistant", isPresented: $showAlert) {
+                Button("OK") { }
+            } message: {
+                Text(alertMessage)
+            }
+            .onAppear {
+                refreshProjectOptions()
+                reloadProject(applyDefaults: true, force: true)
+            }
+            .onChange(of: repoPath) { _, _ in
+                resetReleaseMetadata()
+                reloadProject(applyDefaults: true, force: true, debounce: true)
+            }
+            .onChange(of: selectedContextSource) { _, _ in
+                reloadProject(applyDefaults: true, force: true)
+            }
+            .onChange(of: releaseExecutionMode) { _, newValue in
+                if newValue == .githubRemote, inspection.remotePlan == nil {
+                    // The remote lookup needs the network, so it only runs once this runner is selected.
+                    reloadProject(applyDefaults: false, force: false)
+                } else {
+                    rebuildPreflightChecklist()
                 }
-                .padding(contentPadding)
-                .frame(
-                    minWidth: layoutMinimumWidth,
-                    idealWidth: UI.contentIdealWidth,
-                    maxWidth: .infinity,
-                    minHeight: UI.contentMinHeight,
-                    idealHeight: UI.contentIdealHeight
-                )
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(scheme == .dark ? 0.18 : 0.24), lineWidth: 1)
-                    .ignoresSafeArea()
-            )
-            .onAppear { currentWindowWidth = proxy.size.width }
-            .onChange(of: proxy.size.width) { _, newWidth in
-                currentWindowWidth = newWidth
+            .onChange(of: releaseTag) { _, _ in rebuildPreflightChecklist() }
+            .onChange(of: dryRunOnly) { _, _ in rebuildPreflightChecklist() }
+            .onChange(of: triggerNotarized) { _, _ in rebuildPreflightChecklist() }
+            .onChange(of: useGitHubHostedNotarized) { _, _ in rebuildPreflightChecklist() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                // Pick up commits, tags and sign-ins made outside the app.
+                if !isRunning {
+                    reloadProject(applyDefaults: false, force: false)
+                }
             }
-        }
-        .alert("Release Assistant", isPresented: $showAlert) {
-            Button("OK") { }
-        } message: {
-            Text(alertMessage)
-        }
-        .onAppear {
-            refreshProjectOptionsInteractive()
-            refreshPreflightChecklist()
-            applyProjectDefaultsIfNeeded(for: repoPath, force: true)
-        }
-        .onChange(of: repoPath) { _, newValue in
-            applyProjectDefaultsIfNeeded(for: newValue, force: false)
-            refreshPreflightChecklist()
-        }
-        .onChange(of: selectedContextSource) { _, _ in
-            applyProjectDefaultsIfNeeded(for: repoPath, force: true)
-        }
-        .onChange(of: releaseTag) { _, _ in
-            refreshPreflightChecklist()
-        }
-        .onChange(of: dryRunOnly) { _, _ in
-            refreshPreflightChecklist()
-        }
-        .onChange(of: triggerNotarized) { _, _ in
-            refreshPreflightChecklist()
-        }
-        .onChange(of: useGitHubHostedNotarized) { _, _ in
-            refreshPreflightChecklist()
-        }
     }
 }

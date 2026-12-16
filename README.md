@@ -1,212 +1,138 @@
 # Release Assistant
 
-Release Assistant is a macOS app that orchestrates your release pipeline for Xcode-based projects that use `scripts/release_all.sh`.
+Release Assistant is a macOS desktop app for running and checking a script-based release pipeline. It helps prepare a project, validate release prerequisites, run a local release script, or dispatch an existing GitHub Actions release workflow.
 
-It is designed to:
-- load release defaults from project metadata,
-- guide safe release mode selection,
-- run release commands with guardrails,
-- provide workflow-aware diagnostics,
-- and keep an audit trail in the output console for each run.
+Use the **Help** button in the app to open this guide.
 
-## What It Manages
+## Quick Start
 
-- Project discovery and quick project switching.
-- Release metadata:
-  - version
-  - tag
-  - release date
-  - zip path
-  - optional SHA256
-- Release context detection:
-  - Xcode
-  - VS Code
-  - GitHub remote
-  - host (GitHub.com vs enterprise host)
-  - repo visibility (where available)
-- Pipeline mode selection:
-  - full release
-  - dry-run validation
-  - notarized vs skipped notarization
-  - hosted vs self-hosted workflows
-- Output monitoring:
-  - progress stages
-  - AI-assisted failure hints
-  - run audit header
+1. Select a project or enter its repository path.
+2. Verify the detected release context and release metadata.
+3. Review the preflight checks in **Actions**.
+4. Choose a runner in the top command bar.
+5. Run a dry-run first, then run the full release only after all blocking checks pass.
 
-## Expected Repository Layout
+The output card records each command and its result. Use **Copy** to include the output in an issue or release report.
 
-Release Assistant expects the selected repo path to contain:
+## Project Requirements
 
-- `scripts/release_all.sh`
-- `scripts/release_prep.sh` (optional but expected in standard flow)
-- `scripts/setup_release_workflows.sh` (optional, enables one-click template install)
-- `.github/workflows/*` files for the selected mode
+The selected path must be a local Git repository. Release Assistant supports either of these release paths.
 
-## Security and Safety Model
+### Local Scripts
 
-Release Assistant uses pre-run guards before executing release commands.
+This mode runs scripts from the selected repository. The standard layout is:
 
-### Input Guards
+```text
+scripts/release_all.sh
+scripts/release_prep.sh                 optional but recommended
+scripts/ci/release_preflight.sh         used by Preflight Only
+scripts/setup_release_workflows.sh       enables First-Time Setup
+.github/workflows/
+```
 
-- Rejects invalid/unsafe values for:
-  - repo path
-  - release tag
-  - release date
-- Enforces release date format: `YYYY-MM-DD`.
+`release_all.sh` receives the selected release tag and, when set, the release date. The app uses argument-based process execution rather than building a shell command string.
 
-### Auth Guards
+### GitHub Remote Workflow
 
-- Requires `gh` authentication when notarized release is enabled.
-- Uses host-aware auth check:
-  - GitHub.com: `gh auth status`
-  - enterprise host: `gh auth status --hostname <host>`
+This mode uses the GitHub CLI to dispatch a workflow in the selected repository. Release Assistant looks for a workflow under `.github/workflows` that:
 
-### Workflow Presence Guards
+- uses `workflow_dispatch`, and
+- has an input for a release tag.
 
-- Validates required workflow files exist before full release starts.
-- Blocking behavior if missing, with install guidance.
+If the workflow exposes date or dry-run inputs, the app passes those too. The GitHub CLI must be installed and authenticated.
 
-### Self-hosted Policy Guard
+## GitHub Connection
 
-- Blocks self-hosted publishing for public repositories.
-- Allows self-hosted for private/internal repositories.
+When a GitHub remote is detected, use **Connect** to sign in through the browser. Release Assistant requests the `repo` and `workflow` scopes required to dispatch workflows and inspect repository information.
 
-### Command Execution Hardening
+Use **Refresh** after authenticating. **Workflows** opens the repository’s Actions page in the browser.
 
-- Critical release actions run with `Process(executableURL:arguments:)` style argument passing.
-- Avoids unsafe shell string concatenation for main release/install paths.
+For GitHub Enterprise, authentication is checked against the detected hostname.
 
-## Audit Logging
+## First-Time Setup
 
-Every run writes a structured header at the top of output:
+**First-Time Setup** runs the project’s `scripts/setup_release_workflows.sh` installer when it is available. The installer is owned by the selected repository; review its changes before committing or publishing them.
 
-- timestamp
-- repo path
-- host
-- tag
-- mode
-- publisher type
-- effective command
+For GitHub.com, the recommended release configuration is:
 
-This helps with operational traceability and incident review.
+- Notarize enabled
+- Hosted enabled
+- Dry-run disabled only for the final publication
 
-## Workflow Modes
+For GitHub Enterprise, a hardened self-hosted release runner may be required. Release Assistant detects the host and recommends the appropriate workflow profile when the project installer supports it.
 
-## Private GitHub / GitHub.com
+## Preflight Checks
 
-### Recommended Default
+The app checks these conditions before allowing a release:
 
-- `Trigger notarized workflow`: enabled
-- `Use GitHub-hosted notarized workflow`: enabled
-- `Dry-run only`: disabled (for production publish)
+- the Git working tree is clean;
+- the proposed tag is valid and does not already exist;
+- the changelog contains an entry for the tag;
+- required workflow files or a dispatchable remote workflow are present;
+- repository path, tag, and date contain safe values;
+- GitHub CLI authentication is available when a GitHub workflow or notarization is used.
 
-### Required Workflows (Full Release)
+The date format is `YYYY-MM-DD`. Tags should use semantic versioning, for example `v1.4.0`.
 
-- `.github/workflows/pre-release-ci.yml`
-- `.github/workflows/release-notarized.yml`
+## Actions
 
-### Required Workflows (Dry-run only)
+- **Apply Recommended** selects the safer GitHub-hosted notarized release defaults.
+- **Run Pipeline Dry-Run** validates the pipeline without publishing.
+- **Run Automated Release** runs the local full pipeline.
+- **Run Remote Release** or **Run Remote Dry-Run** dispatches the detected GitHub workflow.
+- **Preflight Only** runs `scripts/ci/release_preflight.sh` for the selected tag.
 
-- none required for local validation in app mode
+Advanced manual actions are intentionally separate from the normal release path. Use them only when the project’s regular release workflow cannot be used.
 
-### Why This Is Recommended
+## Security Model
 
-- minimal self-hosted exposure,
-- simpler credentials and runner management,
-- aligns with safer default GitHub-hosted execution.
+Release Assistant does not bypass release safety controls. It rejects unsafe repository paths, tags, and dates before executing a command. It also blocks self-hosted publication for public repositories when notarization is enabled.
 
-## GitHub Enterprise
-
-### Recommended Default
-
-- `Trigger notarized workflow`: enabled
-- `Use GitHub-hosted notarized workflow`: disabled
-- `Dry-run only`: disabled (for production publish)
-
-### Required Workflows (Full Release)
-
-- `.github/workflows/pre-release-ci.yml`
-- `.github/workflows/release-notarized-selfhosted.yml`
-
-### One-click Template Installation
-
-Use `Install Workflow Templates` in Release Context:
-
-- for enterprise host, app installs with enterprise profile (`--enterprise-selfhosted`)
-- for github.com, app installs default profile
-
-### Enterprise Operational Requirements
-
-- hardened, dedicated self-hosted runners for release jobs,
-- strict runner label strategy,
-- restricted access to signing secrets,
-- controlled environment approvals (for self-hosted release env).
-
-## Release Flow in App
-
-1. Select project and verify repo path.
-2. Check `Release Context`:
-   - host
-   - visibility
-   - workflow readiness
-   - environment mode recommendation
-3. Fill/verify metadata.
-4. Optionally run `Preflight Only`.
-5. Run:
-   - `Run Pipeline Dry-Run` for validation
-   - `Run Automated Release` for full release
-6. Review output and audit header.
-
-## Advanced Actions
-
-- `Update Cask`:
-  - updates Homebrew cask metadata using version + SHA256.
-- `Create Release (manual)`:
-  - publishes release directly via `gh release`.
-
-Use advanced actions only when standard pipeline cannot be used.
+The app runs commands in the selected repository and displays the effective command in the output area. Review the selected path, tag, and mode before starting a non-dry-run release.
 
 ## Troubleshooting
 
-### "Missing required GitHub workflow files for this mode"
+### No GitHub remote detected
 
-- Click `Install Workflow Templates`, or
-- add required files under `.github/workflows` manually.
+Add a GitHub remote to the selected repository, then use **Refresh**. The app needs an `owner/repository` remote to connect or open workflows.
 
-### "GitHub CLI is not authenticated"
+### GitHub CLI is not authenticated
 
-- Re-authenticate:
-  - `gh auth login` (GitHub.com)
-  - `gh auth login --hostname <enterprise-host>` (enterprise)
+Use **Connect**, or run one of these commands in Terminal:
 
-### Hosted/self-hosted mismatch warnings
+```sh
+gh auth login
+gh auth login --hostname your-github-enterprise-host
+```
 
-- In GitHub.com: prefer hosted notarized mode.
-- In enterprise: use self-hosted mode and enterprise templates.
+### No remote release workflow found
 
-### Release blocked for self-hosted policy
+Create or install a workflow with `workflow_dispatch` and a tag input, then refresh the project context. If the project provides `scripts/setup_release_workflows.sh`, use **First-Time Setup**.
 
-- If repo visibility is public, use hosted mode.
+### Release is blocked
 
-## Best Practices
-
-- Keep release tags semantic (`vX.Y.Z`).
-- Keep README/CHANGELOG synced before tagging.
-- Use dry-run before production publishing.
-- Use dedicated runner labels for enterprise self-hosted jobs.
-- Keep notarization credentials scoped to release environments only.
+Read the failed check in **Actions**. Resolve the underlying condition, refresh the project, and use a dry-run before trying the final release again.
 
 ## Limitations
 
-- Assumes a release script-driven repo (`scripts/release_all.sh`).
-- Visibility detection depends on `gh` access and repo metadata permissions.
-- Output audit log is session/output based unless you export/save it externally.
+Release Assistant orchestrates existing release tooling. It does not create signing identities, notarization credentials, GitHub secrets, or a release pipeline from scratch. Those remain the responsibility of the selected project and its release process.
 
-## Future Improvements (Recommended)
+## Building and Releasing Release Assistant
 
-- Optional persistent audit file export (JSON + timestamp).
-- Policy profile presets (strict enterprise, strict private).
-- Required environment rule check (environment name presence).
-- Runner label policy checker against workflow YAML.
+This repository uses the same layout it expects from other projects, so the app can release itself.
 
+```sh
+scripts/build.sh Debug                      # unsigned build, also used by CI
+scripts/ci/release_preflight.sh v0.2.0      # checks only, changes nothing
+scripts/release_all.sh v0.2.0 --dry-run     # preflight, Release build, ad-hoc signed zip in dist/
+scripts/release_all.sh v0.2.0 --github-hosted
+```
+
+- `.github/workflows/pre-release-ci.yml` lints the scripts and workflows and builds Debug and Release on every push and pull request. On a `v*` tag it also runs the release preflight and uploads an unsigned package.
+- `.github/workflows/release-notarized.yml` is dispatched with `release_tag`, `release_date` and `dry_run`. A dry-run builds and packages only. A real run signs with Developer ID, notarizes, staples and publishes the GitHub release with the notes from `CHANGELOG.md`.
+
+A real release needs these repository secrets: `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD` (Developer ID Application certificate), `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` (App Store Connect API key for notarization).
+
+- `.github/workflows/update-homebrew-tap.yml` runs after a published release and writes `Casks/release-assistant.rb` in `h3pdesign/homebrew-tap`. It needs the secret `HOMEBREW_TAP_TOKEN`, a fine-grained token with Contents read and write access to the tap repository.
+
+Before releasing, set `MARKETING_VERSION` to the new version and add a `## [vX.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`.
