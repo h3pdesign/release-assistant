@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  lint:
+    name: Lint scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell scripts
+        run: shellcheck -x scripts/*.sh scripts/ci/*.sh
+      - name: Check workflows
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+
+  build:
+    name: Build (${{ matrix.configuration }})
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+      - name: Build
+        run: scripts/build.sh "${{ matrix.configuration }}"
+
+  release-preflight:
+    name: Release preflight (tag)
+    if: github.ref_type == 'tag'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Preflight
+        run: scripts/ci/release_preflight.sh "${{ github.ref_name }}" --allow-existing-tag
+      - name: Package (ad-hoc signed)
+        run: scripts/package_release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assistant-${{ github.ref_name }}-unsigned
+          path: dist/
+          retention-days: 7

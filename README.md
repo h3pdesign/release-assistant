@@ -133,4 +133,6 @@ scripts/release_all.sh v0.2.0 --github-hosted
 
 A real release needs these repository secrets: `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD` (Developer ID Application certificate), `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` (App Store Connect API key for notarization).
 
+- `.github/workflows/update-homebrew-tap.yml` runs after a published release and writes `Casks/release-assistant.rb` in `h3pdesign/homebrew-tap`. It needs the secret `HOMEBREW_TAP_TOKEN`, a fine-grained token with Contents read and write access to the tap repository.
+
 Before releasing, set `MARKETING_VERSION` to the new version and add a `## [vX.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`.

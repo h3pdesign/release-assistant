@@ -29,3 +29,4 @@ All notable changes to Release Assistant are documented here. Release sections u
 
 - CI and release workflows for this repository (`pre-release-ci.yml`, `release-notarized.yml`) and the
   matching `scripts/` (build, package, preflight, release pipeline).
+- Homebrew tap workflow that publishes the `release-assistant` cask after each release.
