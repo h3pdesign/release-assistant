@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+
+# Release output
+dist/
+
+# Local agent profile markers
+.agents-profile
+.agents-type
